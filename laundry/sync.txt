@@ -1,10 +1,21 @@
 /**
- * مغسلة أنوش — خدمة مزامنة على Google Sheets
- * الصق الكود ده كله في Apps Script من جوه الشيت، وبعدين Deploy → Web app.
- * غيّر SECRET لأي كلمة سر طويلة، وابعتلنا نفس الكلمة مع لينك الـ/exec.
+ * مغسلة أنوش — خدمة المزامنة على Google Sheets (النسخة ٢)
+ *
+ * إزاي تستخدمه:
+ * ١) افتح شيت جوجل جديد في حسابك (سيب اسمه أي حاجة، مثلاً «مزامنة المغسلة»).
+ * ٢) من القائمة: Extensions ← Apps Script.
+ * ٣) امسح الكود اللي موجود والصق الكود ده كله.
+ * ٤) اضغط Deploy ← New deployment ← اختار نوع Web app.
+ *    - Execute as: Me
+ *    - Who has access: Anyone
+ * ٥) اضغط Deploy ← Authorize access ← اختار حسابك ← Allow.
+ * ٦) انسخ لينك الـ Web app (بينتهي بـ /exec) وابعته.
+ *
+ * مفيش أي حاجة مدفوعة، والشيت في درايفك انت بس.
  */
 var SECRET = 'anoosh-2ca68f9e21cf3c9661ad994f7ddd8140';
 var SHEET_NAME = 'sync';
+var CHUNK = 40000; /* خلية الشيت بتستحمل ٥٠ ألف حرف بالكتير — بنقسم على ٤٠ ألف */
 
 function sheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -25,57 +36,85 @@ function readStore_() {
     var k = String(vals[i][0] || '').trim();
     if (k) out[k] = String(vals[i][1] === undefined || vals[i][1] === null ? '' : vals[i][1]);
   }
+  var data = out['data'] || '';
+  var n = Number(out['chunks'] || 0);
+  if (n > 0) {
+    var parts = [];
+    for (var j = 0; j < n; j++) parts.push(out['data:' + j] || '');
+    data = parts.join('');
+  }
+  out.__data = data;
   return out;
 }
 
 function writeStore_(obj) {
   var sh = sheet_();
   sh.clear();
-  sh.getRange('A1:B1').setValues([['key', 'value']]);
+  var rows = [['key', 'value']];
   var keys = Object.keys(obj);
-  if (!keys.length) return;
-  var rows = keys.map(function (k) { return [k, obj[k]]; });
-  sh.getRange(2, 1, rows.length, 2).setValues(rows);
+  for (var i = 0; i < keys.length; i++) rows.push([keys[i], String(obj[keys[i]] === undefined || obj[keys[i]] === null ? '' : obj[keys[i]])]);
+  sh.getRange(1, 1, rows.length, 2).setValues(rows);
 }
 
-function out_(o) {
-  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+function writeState_(rev, data) {
+  var json = JSON.stringify(data || {});
+  var n = Math.ceil(json.length / CHUNK) || 1;
+  var obj = { rev: String(rev), at: new Date().toISOString(), chunks: String(n) };
+  for (var i = 0; i < n; i++) obj['data:' + i] = json.substr(i * CHUNK, CHUNK);
+  writeStore_(obj);
+}
+
+function out_(o, cb) {
+  var body = JSON.stringify(o);
+  if (cb) return ContentService.createTextOutput(cb + '(' + body + ')').setMimeType(ContentService.MimeType.JAVASCRIPT);
+  return ContentService.createTextOutput(body).setMimeType(ContentService.MimeType.JSON);
+}
+
+function parseData_(st) {
+  try { return st.__data ? JSON.parse(st.__data) : null; } catch (e) { return null; }
 }
 
 function doGet(e) {
+  var cb = '';
   try {
     var p = (e && e.parameter) || {};
-    if (String(p.key || '') !== SECRET) return out_({ ok: false, error: 'bad_key' });
+    cb = String(p.callback || '').replace(/[^A-Za-z0-9_$.]/g, '');
+    if (String(p.key || '') !== SECRET) return out_({ ok: false, error: 'bad_key' }, cb);
     var st = readStore_();
-    return out_({
-      ok: true,
-      rev: Number(st.rev || 0),
-      at: st.at || '',
-      data: st.data ? JSON.parse(st.data) : null
-    });
+    return out_({ ok: true, rev: Number(st.rev || 0), at: st.at || '', data: parseData_(st) }, cb);
   } catch (err) {
-    return out_({ ok: false, error: String(err) });
+    return out_({ ok: false, error: String(err) }, cb);
   }
 }
 
 function doPost(e) {
   var lock = LockService.getScriptLock();
   try {
-    if (!lock.tryLock(20000)) return out_({ ok: false, error: 'busy' });
+    if (!lock.tryLock(25000)) return out_({ ok: false, error: 'busy' });
     var body = {};
-    try { body = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (x) { body = {}; }
+    var p = (e && e.parameter) || {};
+    var raw = (e && e.postData && e.postData.contents) || '';
+    try {
+      body = JSON.parse(raw);
+    } catch (x) {
+      try { body = JSON.parse(p.payload || '{}'); } catch (y) { body = {}; }
+    }
+    if (!body || !body.key) body.key = p.key || '';
+    if (!body.action) body.action = p.action || '';
     if (String(body.key || '') !== SECRET) return out_({ ok: false, error: 'bad_key' });
+
     var st = readStore_();
     var cur = Number(st.rev || 0);
+
     if (body.action === 'push') {
       if (Number(body.rev || 0) !== cur) {
-        return out_({ ok: false, error: 'conflict', rev: cur, data: st.data ? JSON.parse(st.data) : null });
+        return out_({ ok: false, error: 'conflict', rev: cur, data: parseData_(st) });
       }
       var next = cur + 1;
-      writeStore_({ rev: String(next), at: new Date().toISOString(), data: JSON.stringify(body.data || {}) });
+      writeState_(next, body.data || {});
       return out_({ ok: true, rev: next });
     }
-    return out_({ ok: true, rev: cur, at: st.at || '', data: st.data ? JSON.parse(st.data) : null });
+    return out_({ ok: true, rev: cur, at: st.at || '', data: parseData_(st) });
   } catch (err) {
     return out_({ ok: false, error: String(err) });
   } finally {

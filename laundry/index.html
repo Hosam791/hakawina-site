@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0f766e">
 <meta name="apple-mobile-web-app-title" content="المغسلة">
 <title>مغسلة أنوش · نظام إدارة المغسلة</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Crect%20width='64'%20height='64'%20rx='14'%20fill='%230d9488'/%3E%3Cpath%20d='M32%2012c8%2010%2014%2017%2014%2025a14%2014%200%200%201-28%200c0-8%206-15%2014-25z'%20fill='%23ffffff'/%3E%3C/svg%3E">
 <style>
 :root{
 --bg:#080e18;--card:#111a29;--card2:#0d1626;--text:#e9eff7;--muted:#8ea3bb;--line:#1f2c42;
@@ -255,6 +256,7 @@ white-space:normal;line-height:1.35}
 .syncbar{padding:6px 14px;font-size:11.5px;font-weight:700;text-align:center}
 .syncbar.warn{background:rgba(245,181,68,.14);color:#f6cf90}
 .syncbar.ok{background:rgba(61,220,151,.12);color:#9ef0c4}
+.syncbar.bad{background:rgba(251,125,125,.16);color:#ffc4c4}
 .prow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .prow:last-of-type{border-bottom:0}
 .prow .btn{min-height:32px;padding:0 9px;font-size:12px}
@@ -339,6 +341,7 @@ html.light /* warnings */
 .warnbar{background:rgba(245,181,68,.20);border-color:rgba(154,98,8,.40);color:#7d4f00}
 html.light .syncbar.warn{background:rgba(245,181,68,.22);color:#7d4f00}
 html.light .syncbar.ok{background:rgba(11,127,79,.12);color:#0a5c3b}
+html.light .syncbar.bad{background:rgba(198,40,40,.10);color:#8f1d1d}
 html.light /* items / totals / steps */
 .itemrow{background:#f7fafc}
 html.light .totalbar .tv{color:var(--brand-d)}
@@ -717,43 +720,460 @@ function freshDB(){return{version:4,counter:1000,users:[
   customers:[],orders:[],purchases:[],log:[],attendance:[],payroll:[],
   settings:{shopName:'مغسلة أنوش',shopPhone:'',shopAddress:'',footer:'شكراً لتعاملكم معنا',garage:{dailyPrice:50,monthlyPrice:800}},garage:[]}}
 function persist(){
-  if(DB){DB.meta=DB.meta||{};DB.meta.pending=true;DB.meta.lastLocal=nowISO()}
+  if(DB){
+    DB.meta=DB.meta||{};
+    DB.meta.lastLocal=nowISO();
+    try{syncStamp()}catch(e){}
+    DB.meta.pending=!!DB.meta.dirty;
+  }
   try{localStorage.setItem(KEY,JSON.stringify(DB));MEM=false}catch(e){MEM=true}
+  try{syncAfterChange()}catch(e){}
 }
 
-/* ---------- المزامنة (أوفلاين-فرست) — مفاتيحها هنا في مكان واحد ---------- */
+/* ---------- المزامنة: شيت جوجل + Apps Script (أوفلاين-فرست) ---------- */
+/* كل البيانات بتتخزن في شيت واحد في درايف المدير. الجهاز بيشتغل عادي من غير نت،
+   وأول ما النت يرجع بياخد آخر نسخة من الشيت ويدمجها مع اللي عنده، وبعدها يرفع. */
+var SYNCCFG_KEY='laundry_sync_v1';
+var SNAP_COLS=['users','services','customers','orders','purchases','attendance','payroll','garage'];
 var SYNC={
-  enabled:false,              // خليها true بعد ما تحط المفاتيح
-  provider:'supabase',        // اسم الخدمة
-  url:'',                     // مثال: https://xxxxx.supabase.co
-  anonKey:'',                 // المفتاح العام (anon key)
-  table:'laundry_state',      // اسم الجدول
-  deviceId:''
+  url:'',key:'',device:'',on:false,
+  rev:0,mode:'off',msg:'',lastSync:'',lastErr:'',
+  busy:false,again:false,pending:false,changes:0,tries:0,conflict:0,
+  timer:null,lastPull:0,snap:null,deferred:false,log:[]
 };
-function syncReady(){return !!(SYNC.enabled&&SYNC.url&&SYNC.anonKey)}
+function syncCfgLoad(){
+  try{
+    var c=JSON.parse(localStorage.getItem(SYNCCFG_KEY)||'null')||{};
+    SYNC.url=String(c.url||'').trim();SYNC.key=String(c.key||'').trim();SYNC.device=String(c.device||'').trim();
+    SYNC.rev=num(c.rev)||0;SYNC.lastSync=String(c.lastSync||'');
+  }catch(e){}
+  if(!SYNC.device) SYNC.device=syncAutoName();
+  SYNC.on=!!(SYNC.url&&SYNC.key);
+  if(DB&&DB.meta) SYNC.pending=!!DB.meta.dirty;
+  if(!SYNC.on) SYNC.mode='off';
+  else if(!syncNet()) SYNC.mode='offline';
+  else SYNC.mode=SYNC.pending?'pending':'idle';
+}
+function syncCfgSave(){
+  try{localStorage.setItem(SYNCCFG_KEY,JSON.stringify({url:SYNC.url,key:SYNC.key,device:SYNC.device,rev:SYNC.rev,lastSync:SYNC.lastSync}))}catch(e){}
+}
+function syncAutoName(){
+  var ua=(typeof navigator!=='undefined'&&navigator.userAgent)||'';
+  var n=/iPhone/.test(ua)?'آيفون':/iPad/.test(ua)?'آيباد':/Android/.test(ua)?'أندرويد':'كمبيوتر';
+  return n+' '+Math.random().toString(36).slice(2,5).toUpperCase();
+}
+function syncNet(){return typeof navigator==='undefined'||navigator.onLine!==false}
+function syncOn(){return !!(SYNC.url&&SYNC.key)}
+function syncErrText(e){
+  e=String(e||'');
+  if(e==='bad_key') return 'كلمة السر مش مطابقة';
+  if(e==='busy') return 'السكربت مشغول — جرّب تاني بعد لحظة';
+  if(/Failed to fetch|NetworkError|Load failed|تعذر|انتهت/.test(e)) return 'مفيش اتصال بالسكربت';
+  return e||'خطأ مش معروف';
+}
+function syncLog(msg){
+  try{SYNC.log.unshift({at:nowISO(),msg:String(msg)});if(SYNC.log.length>20) SYNC.log.length=20}catch(e){}
+}
+function syncAgo(iso){
+  if(!iso) return '';
+  var t=Date.parse(iso); if(!t||isNaN(t)) return '';
+  var s=Math.max(0,Math.round((Date.now()-t)/1000));
+  if(s<45) return 'دلوقتي';
+  if(s<3600) return 'من '+Math.round(s/60)+' دقيقة';
+  if(s<86400) return 'من '+Math.round(s/3600)+' ساعة';
+  return 'من '+Math.round(s/86400)+' يوم';
+}
+function syncState(){
+  if(!syncOn()) return {k:'off',t:'المزامنة مش مفعّلة — البيانات على الجهاز ده بس',c:'warn'};
+  if(SYNC.busy) return {k:'busy',t:'⟳ بيزامن…',c:'warn'};
+  if(!syncNet()) return {k:'offline',t:'📴 أوفلاين — شغال عادي، وهيتزامن أول ما النت يرجع',c:'warn'};
+  if(SYNC.mode==='error') return {k:'error',t:'⚠️ المزامنة واقفة — '+(SYNC.lastErr||'اضغط للتفاصيل'),c:'bad'};
+  if(SYNC.pending) return {k:'pending',t:'⏳ فيه تعديلات مستنية الرفع',c:'warn'};
+  return {k:'ok',t:'✅ متزامن'+(SYNC.lastSync?' · آخر تحديث '+syncAgo(SYNC.lastSync):''),c:'ok'};
+}
 function syncBadge(){
   var el=$('#syncBadge'); if(!el) return;
-  if(!syncReady()){el.classList.add('hidden');return}
-  if(DB&&DB.meta&&DB.meta.pending){el.textContent='⏳ فيه بيانات لسه ما اتزامنتش';el.className='syncbar warn'}
-  else{el.textContent='✅ البيانات متزامنة'+(DB&&DB.meta&&DB.meta.lastSync?' · '+fmtDT(DB.meta.lastSync):'');el.className='syncbar ok'}
+  var s=syncState();
+  if(s.k==='off'){el.classList.add('hidden');el.innerHTML='';return}
+  el.classList.remove('hidden');
+  el.className='syncbar '+s.c;
+  el.innerHTML='<a href="#/sync" style="display:block;color:inherit;text-decoration:none">'+esc(s.t)+'</a>';
 }
-function trySync(){
-  if(!syncReady()||!DB) return;
-  if(typeof navigator!=='undefined'&&navigator.onLine===false) return;
-  if(typeof fetch!=='function') return;
-  if(!SYNC.deviceId){SYNC.deviceId='dev-'+Math.random().toString(36).slice(2,8)}
-  var payload=[{id:'main',device:SYNC.deviceId,state:DB,updated_at:nowISO()}];
-  fetch(SYNC.url.replace(/\/$/,'')+'/rest/v1/'+SYNC.table,{method:'POST',
-    headers:{'Content-Type':'application/json','apikey':SYNC.anonKey,'Authorization':'Bearer '+SYNC.anonKey,'Prefer':'resolution=merge-duplicates'},
-    body:JSON.stringify(payload)}).then(function(r){
-      if(!r.ok) throw new Error('sync '+r.status);
-      DB.meta=DB.meta||{};DB.meta.pending=false;DB.meta.lastSync=nowISO();
-      try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}
+/* ---------- تتبع التغييرات (بصمة لكل سجل) ---------- */
+function syncSig(r){try{return JSON.stringify(r)}catch(e){return ''}}
+function syncSnapBuild(){
+  var sn={};
+  SNAP_COLS.forEach(function(col){
+    var m={};(DB[col]||[]).forEach(function(r){if(r&&r.id) m[r.id]=syncSig(r)});
+    sn[col]=m;
+  });
+  sn.log=syncSig(DB.log||[]);
+  sn.settings=syncSig(DB.settings||{});
+  return sn;
+}
+function syncStamp(){
+  if(!DB) return;
+  DB.meta=DB.meta||{};
+  var st=DB.meta.stamps=DB.meta.stamps||{}, dl=DB.meta.dels=DB.meta.dels||{};
+  var now=nowISO(), changed=0, prev=SYNC.snap||null, cur={};
+  SNAP_COLS.forEach(function(col){
+    var arr=DB[col]||[];
+    st[col]=st[col]||{}; dl[col]=dl[col]||{};
+    var pm=prev&&prev[col]||null, cm={};
+    arr.forEach(function(r){
+      if(!r||!r.id) return;
+      var js=syncSig(r); cm[r.id]=js;
+      if(!pm||pm[r.id]!==js){ st[col][r.id]=now; changed++; delete dl[col][r.id]; }
+    });
+    if(pm) Object.keys(pm).forEach(function(id){
+      if(!cm[id]&&!dl[col][id]){ dl[col][id]=now; delete st[col][id]; changed++; }
+    });
+    cur[col]=cm;
+  });
+  var lj=syncSig(DB.log||[]), sj=syncSig(DB.settings||{});
+  if(!prev||prev.log!==lj) changed++;
+  if(!prev||prev.settings!==sj){ st.settings={_:now}; changed++; }
+  cur.log=lj; cur.settings=sj;
+  SYNC.snap=cur;
+  if(changed){
+    DB.meta.dirty=true; DB.meta.dirtyAt=now; SYNC.changes++; SYNC.pending=true;
+    syncPrune();
+  }
+}
+function syncPrune(){
+  var cut=new Date(Date.now()-120*86400000).toISOString(), m=DB.meta||{};
+  [m.stamps,m.dels].forEach(function(box){
+    if(!box) return;
+    Object.keys(box).forEach(function(col){
+      var o=box[col]||{}, keys=Object.keys(o);
+      keys.forEach(function(k){ if(String(o[k])<cut) delete o[k] });
+      keys=Object.keys(o);
+      if(keys.length>3000){ keys.sort(function(a,b){return String(o[a])<String(o[b])?-1:1}); keys.slice(0,keys.length-3000).forEach(function(k){delete o[k]}) }
+    });
+  });
+}
+function syncDirtyCount(){
+  var n=0, last=SYNC.lastSync?Date.parse(SYNC.lastSync):0, m=(DB&&DB.meta)||{}, st=m.stamps||{}, dl=m.dels||{};
+  SNAP_COLS.forEach(function(col){
+    var o=st[col]||{}; Object.keys(o).forEach(function(k){ if(!last||Date.parse(o[k])>last) n++ });
+    var d=dl[col]||{}; Object.keys(d).forEach(function(k){ if(!last||Date.parse(d[k])>last) n++ });
+  });
+  return n;
+}
+/* ---------- نقل ---------- */
+function syncApiUrl(extra){
+  var u=SYNC.url, sep=u.indexOf('?')>-1?'&':'?';
+  return u+sep+'key='+encodeURIComponent(SYNC.key)+'&v=2'+(extra||'');
+}
+function syncJsonp(cb){
+  var name='__lsync'+Math.random().toString(36).slice(2,9), done=false;
+  var s=document.createElement('script');
+  var to=setTimeout(function(){ if(done) return; done=true; cleanup(); cb(new Error('انتهت مهلة الاتصال بالسكربت')) },20000);
+  function cleanup(){
+    clearTimeout(to);
+    try{delete window[name]}catch(e){window[name]=undefined}
+    if(s&&s.parentNode) s.parentNode.removeChild(s);
+  }
+  window[name]=function(o){ if(done) return; done=true; cleanup(); cb(null,o) };
+  s.onerror=function(){ if(done) return; done=true; cleanup(); cb(new Error('تعذر الاتصال بالسكربت')) };
+  s.src=syncApiUrl('&callback='+name+'&t='+Date.now());
+  document.head.appendChild(s);
+}
+function syncGet(cb){
+  var fin=function(err,o){
+    if(!err) return cb(null,o);
+    syncJsonp(function(err2,o2){ if(err2) return cb(err2); cb(null,o2) });
+  };
+  if(typeof fetch!=='function') return syncJsonp(cb);
+  var ctl=null,to=null;
+  try{ if(window.AbortController){ctl=new AbortController();to=setTimeout(function(){try{ctl.abort()}catch(e){}},20000)} }catch(e){}
+  var opt={method:'GET',cache:'no-store',redirect:'follow'};
+  if(ctl) opt.signal=ctl.signal;
+  fetch(syncApiUrl('&t='+Date.now()),opt).then(function(r){
+    if(to) clearTimeout(to);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.text();
+  }).then(function(t){
+    var o; try{o=JSON.parse(t)}catch(e){ throw new Error('رد غير مفهوم من السكربت') }
+    fin(null,o);
+  }).catch(function(e){ if(to) clearTimeout(to); fin(e) });
+}
+function syncPost(body,cb){
+  if(typeof fetch!=='function') return cb(new Error('المتصفح مش بيدعم الاتصال'));
+  var ctl=null,to=null;
+  try{ if(window.AbortController){ctl=new AbortController();to=setTimeout(function(){try{ctl.abort()}catch(e){}},25000)} }catch(e){}
+  var opt={method:'POST',body:body,redirect:'follow',cache:'no-store',headers:{'Content-Type':'text/plain;charset=utf-8'}};
+  if(ctl) opt.signal=ctl.signal;
+  fetch(SYNC.url,opt).then(function(r){
+    if(to) clearTimeout(to);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.text();
+  }).then(function(t){
+    var o; try{o=JSON.parse(t)}catch(e){ throw new Error('رد غير مفهوم من السكربت') }
+    cb(null,o);
+  }).catch(function(e){ if(to) clearTimeout(to); cb(e) });
+}
+function syncPostOpaque(body,cb){
+  if(typeof fetch!=='function') return cb(new Error('المتصفح مش بيدعم الاتصال'));
+  fetch(SYNC.url,{method:'POST',mode:'no-cors',body:body,redirect:'follow'}).then(function(){
+    setTimeout(function(){
+      syncGet(function(err,o){
+        if(err) return cb(err);
+        var mine=(DB.meta&&DB.meta.pushId)||'';
+        if(o&&o.data&&o.data.meta&&o.data.meta.pushId&&o.data.meta.pushId===mine){
+          SYNC.rev=num(o.rev);DB.meta.dirty=false;DB.meta.pending=false;DB.meta.lastSync=nowISO();
+          SYNC.pending=false;SYNC.lastSync=DB.meta.lastSync;SYNC.mode='idle';syncCfgSave();syncPersistLocal();cb(null);
+        }else cb(new Error('الرفع ما اتأكدش'));
+      });
+    },2600);
+  }).catch(function(e){cb(e)});
+}
+function syncPersistLocal(){try{localStorage.setItem(KEY,JSON.stringify(DB));MEM=false}catch(e){MEM=true}}
+/* ---------- الدمج ---------- */
+function syncUnionArr(a,b,keyOf){
+  var out=[],seen={};
+  (a||[]).concat(b||[]).forEach(function(x){
+    if(!x) return;
+    var k=keyOf(x); if(k==null) k=syncSig(x);
+    if(seen[k]) return; seen[k]=1; out.push(x);
+  });
+  return out;
+}
+function syncStampUnion(a,b){
+  var out={};
+  [a||{},b||{}].forEach(function(o){Object.keys(o).forEach(function(k){ if(!out[k]||String(o[k])>String(out[k])) out[k]=o[k] })});
+  return out;
+}
+function syncPayKey(p){return p&&(p.id?('i'+p.id):('a'+p.at+'|'+p.amount+'|'+p.by))}
+function syncBalKey(b){return b&&('a'+b.at+'|'+b.amount+'|'+(b.by||'')+'|'+(b.note||'')+'|'+(b.over?'o':'')+'|'+(b.reversal?'r':''))}
+function syncPick(col,lr,sr,lt,stv){
+  var localNewer=String(lt)>String(stv);
+  var base=localNewer?lr:sr, other=localNewer?sr:lr;
+  var out=JSON.parse(JSON.stringify(base));
+  if(col==='orders'||col==='garage'){
+    var a=localNewer?lr.payments:sr.payments, b=localNewer?sr.payments:lr.payments;
+    out.payments=syncUnionArr(a,b,syncPayKey);
+    out.payments.sort(function(x,y){return String(x.at)<String(y.at)?-1:1});
+    if(col==='garage') out.paid=r2(out.payments.reduce(function(s,p){return s+num(p.amount)},0));
+  }
+  if(col==='customers'){
+    var la=localNewer?lr.balanceLog:sr.balanceLog, lb=localNewer?sr.balanceLog:lr.balanceLog;
+    var baseLog=(base.balanceLog||[]);
+    out.balanceLog=syncUnionArr(la,lb,syncBalKey);
+    out.balanceLog.sort(function(x,y){return String(x.at)<String(y.at)?-1:1});
+    var seen={},delta=0;
+    baseLog.forEach(function(b){seen[syncBalKey(b)]=1});
+    (lb||[]).forEach(function(b){ if(!seen[syncBalKey(b)]) delta=r2(delta+num(b.amount)) });
+    out.balance=r2(num(base.balance)+delta);
+  }
+  return out;
+}
+function syncMergeLog(a,b){
+  var out=syncUnionArr(a,b,function(l){return l&&(l.id||syncSig(l))});
+  out.sort(function(x,y){return String(x.at)<String(y.at)?-1:1});
+  if(out.length>800) out=out.slice(out.length-800);
+  return out;
+}
+function syncMerge(local,server){
+  if(!server) return local;
+  var L=local||{}, S=server||{};
+  var out=JSON.parse(JSON.stringify(S));
+  var lst=(L.meta&&L.meta.stamps)||{}, sst=(S.meta&&S.meta.stamps)||{};
+  var ldl=(L.meta&&L.meta.dels)||{}, sdl=(S.meta&&S.meta.dels)||{};
+  var outSt={}, outDl={};
+  SNAP_COLS.forEach(function(col){
+    var lMap={}, sMap={}, ids=[], seen={};
+    (L[col]||[]).forEach(function(r){ if(r&&r.id) lMap[r.id]=r });
+    (S[col]||[]).forEach(function(r){ if(r&&r.id) sMap[r.id]=r });
+    (S[col]||[]).forEach(function(r){ if(r&&r.id&&!seen[r.id]){seen[r.id]=1;ids.push(r.id)} });
+    (L[col]||[]).forEach(function(r){ if(r&&r.id&&!seen[r.id]){seen[r.id]=1;ids.push(r.id)} });
+    var res=[];
+    ids.forEach(function(id){
+      var lr=lMap[id], sr=sMap[id];
+      var lt=(lst[col]||{})[id]||'', stv=(sst[col]||{})[id]||'';
+      var ldel=(ldl[col]||{})[id]||'', sdel=(sdl[col]||{})[id]||'';
+      if(ldel&&ldel>(sr?stv:'')) return;
+      if(sdel&&sdel>(lr?lt:'')) return;
+      if(lr&&sr) res.push(syncPick(col,lr,sr,lt,stv));
+      else if(lr) res.push(lr);
+      else res.push(sr);
+    });
+    out[col]=res;
+    outSt[col]=syncStampUnion(lst[col],sst[col]);
+    outDl[col]=syncStampUnion(ldl[col],sdl[col]);
+  });
+  var lt2=(lst.settings&&lst.settings._)||'', st2=(sst.settings&&sst.settings._)||'';
+  out.settings=String(lt2)>String(st2)?(L.settings||out.settings):(S.settings||L.settings||{});
+  outSt.settings={_:(String(lt2)>String(st2)?lt2:st2)};
+  out.log=syncMergeLog(L.log||[],S.log||[]);
+  var maxNo=0;(out.orders||[]).forEach(function(o){var n=num(o.no);if(n>maxNo)maxNo=n});
+  out.counter=Math.max(num(L.counter),num(S.counter),maxNo,1000);
+  out.version=Math.max(num(L.version),num(S.version),5);
+  out.meta=out.meta||{};
+  out.meta.stamps=outSt;out.meta.dels=outDl;
+  out.meta.dirty=!!(L.meta&&L.meta.dirty);
+  out.meta.pending=out.meta.dirty;
+  out.meta.lastLocal=(L.meta&&L.meta.lastLocal)||out.meta.lastLocal||'';
+  return out;
+}
+/* ---------- تطبيق واستيعاب ---------- */
+function syncCanRender(){
+  try{
+    if(!CUR) return true;
+    if(document.querySelector('.ovl')) return false;
+    var a=document.activeElement;
+    if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName||'')) return false;
+  }catch(e){}
+  return true;
+}
+function syncAfterMerge(){
+  SYNC.snap=syncSnapBuild();
+  syncPersistLocal();
+  if(CUR){
+    var u=(DB.users||[]).filter(function(x){return x.id===CUR.id})[0];
+    if(!u||u.active===false){
+      CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}
+      toast('حسابك اتوقف — سجّل دخول تاني','bad');render();return;
+    }
+    CUR=u;
+  }
+  SYNC.pending=!!(DB.meta&&DB.meta.dirty);
+  if(syncCanRender()){SYNC.deferred=false;render()}else SYNC.deferred=true;
+  syncBadge();
+}
+function syncFlushDeferred(){
+  if(!SYNC.deferred) return;
+  if(!syncCanRender()) return;
+  SYNC.deferred=false;
+  render();syncBadge();
+}
+function syncAbsorb(o){
+  if(!o) return false;
+  var sRev=num(o.rev)||0, sData=o.data||null;
+  if(!sData){
+    SYNC.rev=sRev;
+    DB.meta=DB.meta||{};
+    if(!DB.meta.dirty){DB.meta.dirty=true;SYNC.changes++}
+    SYNC.pending=true;
+    return true;
+  }
+  if(sRev===SYNC.rev&&sRev>0&&DB.meta&&DB.meta.lastSync) return false;
+  if(sRev<SYNC.rev){
+    SYNC.rev=sRev;DB.meta=DB.meta||{};
+    if(!DB.meta.dirty){DB.meta.dirty=true;SYNC.changes++}
+    return true;
+  }
+  var merged=syncMerge(DB,sData);
+  SYNC.rev=sRev;
+  DB=merged;
+  DB.meta=DB.meta||{};DB.meta.rev=sRev;
+  DB.meta.lastSync=nowISO();SYNC.lastSync=DB.meta.lastSync;
+  syncAfterMerge();
+  syncCfgSave();
+  return true;
+}
+function syncPush(cb){
+  if(!DB) return cb(new Error('مفيش بيانات'));
+  DB.meta=DB.meta||{};
+  DB.meta.pushId=uid('p');
+  var c0=SYNC.changes;
+  var body=JSON.stringify({key:SYNC.key,action:'push',rev:SYNC.rev||0,dev:SYNC.device,data:DB});
+  var done=function(err,o){
+    if(err){
+      if(!syncNet()){SYNC.mode='offline';return cb(err)}
+      return syncPostOpaque(body,function(err2){
+        if(err2) return cb(err2);
+        if(SYNC.changes===c0){SYNC.pending=false}else{SYNC.pending=true;syncSchedule(1200)}
+        cb(null);
+      });
+    }
+    if(o&&o.ok){
+      SYNC.rev=num(o.rev)||SYNC.rev;
+      if(SYNC.changes===c0){
+        DB.meta.dirty=false;DB.meta.pending=false;DB.meta.lastSync=nowISO();
+        SYNC.pending=false;SYNC.lastSync=DB.meta.lastSync;
+      }else{
+        DB.meta.dirty=true;SYNC.pending=true;
+      }
+      SYNC.mode='idle';SYNC.conflict=0;syncCfgSave();syncPersistLocal();
+      if(SYNC.pending) syncSchedule(1200);
+      return cb(null);
+    }
+    var er=(o&&o.error)||'';
+    if(er==='conflict'){
+      SYNC.conflict++;
+      if(SYNC.conflict>3) return cb(new Error('تعارض متكرر مع نسخة السيرفر'));
+      var merged=syncMerge(DB,o.data||null);
+      SYNC.rev=num(o.rev)||SYNC.rev;
+      DB=merged;DB.meta=DB.meta||{};DB.meta.dirty=true;DB.meta.rev=SYNC.rev;
+      SYNC.changes++;SYNC.snap=syncSnapBuild();syncPersistLocal();
+      syncLog('اتعمل دمج بعد تعارض (rev '+SYNC.rev+')');
+      return syncPush(cb);
+    }
+    cb(new Error(syncErrText(er)));
+  };
+  syncPost(body,done);
+}
+function syncRun(){
+  if(!syncOn()||!DB){syncBadge();return}
+  if(SYNC.busy){SYNC.again=true;return}
+  if(!syncNet()){SYNC.mode='offline';syncBadge();return}
+  SYNC.busy=true;SYNC.mode='busy';syncBadge();
+  var finish=function(err){
+    SYNC.busy=false;
+    if(err){
+      SYNC.tries++;
+      SYNC.lastErr=String((err&&err.message)||err);
+      SYNC.mode='error';
+      syncLog('فشل: '+SYNC.lastErr);
       syncBadge();
-    }).catch(function(){ syncBadge(); });
+      if(SYNC.tries<=6) syncSchedule(Math.min(300000,8000*Math.pow(2,Math.min(SYNC.tries,5))));
+      return;
+    }
+    SYNC.tries=0;SYNC.lastErr='';SYNC.mode=SYNC.pending?'pending':'idle';
+    syncBadge();
+    if(SYNC.again){SYNC.again=false;syncSchedule(800)}
+  };
+  syncGet(function(err,o){
+    if(err) return finish(err);
+    SYNC.lastPull=Date.now();
+    if(o&&o.ok===false) return finish(new Error(syncErrText(o.error)));
+    try{syncAbsorb(o)}catch(e){return finish(e)}
+    if(DB&&DB.meta&&DB.meta.dirty) return syncPush(function(err2){finish(err2)});
+    finish(null);
+  });
 }
-if(typeof window!=='undefined'){
-  window.addEventListener('online',function(){trySync()});
+function syncSchedule(delay){
+  if(!syncOn()) return;
+  if(SYNC.timer) clearTimeout(SYNC.timer);
+  SYNC.timer=setTimeout(function(){SYNC.timer=null;syncRun()},delay==null?2500:delay);
+}
+function syncInit(){
+  syncCfgLoad();
+  if(DB&&DB.meta){DB.meta.stamps=DB.meta.stamps||{};DB.meta.dels=DB.meta.dels||{}}
+  SYNC.snap=syncSnapBuild();
+  syncBadge();
+  window.addEventListener('online',function(){ if(syncOn()){SYNC.mode='idle';syncSchedule(400)} syncBadge() });
+  window.addEventListener('offline',function(){ syncBadge() });
+  window.addEventListener('hashchange',function(){ if(SYNC.deferred) setTimeout(syncFlushDeferred,150) });
+  document.addEventListener('focusout',function(){ if(SYNC.deferred) setTimeout(syncFlushDeferred,600) });
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden&&syncOn()&&syncNet()&&!SYNC.busy&&Date.now()-SYNC.lastPull>20000) syncRun();
+  });
+  setInterval(function(){
+    if(!syncOn()||!syncNet()||SYNC.busy||SYNC.timer) return;
+    if(document.hidden) return;
+    if(Date.now()-SYNC.lastPull<60000) return;
+    syncRun();
+  },15000);
+  if(syncOn()) setTimeout(syncRun,1500);
+}
+function syncAfterChange(){
+  if(!syncOn()) return;
+  if(!syncNet()){SYNC.mode='offline';syncBadge();return}
+  SYNC.pending=true;
+  syncBadge();
+  syncSchedule(2500);
 }
 function cleanName(v){
   var n=String(v||'').trim();
@@ -807,7 +1227,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-1';
+var APP_VER='2026.12.22-2';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -1097,7 +1517,7 @@ function navOn(k){
   if(k===r) return true;
   if(k==='orders'&&['order','edit','invoice','label'].indexOf(r)>-1) return true;
   if(k==='customers'&&['customer','customerform','statement'].indexOf(r)>-1) return true;
-  if(k==='more'&&['more','audit','logs','staff','settings','services','report','purchases','salaries'].indexOf(r)>-1) return true;
+  if(k==='more'&&['more','audit','logs','staff','settings','services','report','purchases','salaries','sync'].indexOf(r)>-1) return true;
   return false;
 }
 function route(){var h=(location.hash||'').replace(/^#\/?/,'');var a=h.split('/');return {p:a[0]||'dashboard',id:a[1]||''}}
@@ -2615,7 +3035,8 @@ VIEWS.more=function(){
     '<a class="stat-line" href="#/staff"><span>👥 الموظفين</span><b>›</b></a>'+
   '</div>':'')+
   '<div class="card"><div class="card-h"><h3>المزامنة</h3></div>'+
-    '<div class="tiny muted">'+(syncReady()?'المزامنة مفعّلة.':'المزامنة مطفية. كل البيانات محفوظة على الجهاز ده بس.')+'</div></div>'+
+    '<a class="stat-line" href="#/sync"><span>'+esc(syncState().t)+'</span><b>›</b></a>'+
+    '<div class="tiny muted">'+(syncOn()?'البيانات بتتزامن بين الأجهزة عن طريق شيت المدير.':'البيانات محفوظة على الجهاز ده بس. اضغط للإعداد.')+'</div></div>'+
   (isMgr?'<div class="card"><div class="card-h"><h3>النسخ الاحتياطي</h3></div>'+
     '<div class="tiny muted" style="margin-bottom:9px">البيانات محفوظة على الجهاز ده. نزّل نسخة كل فترة عشان متضيعش.</div>'+
     '<div class="btn-row"><button class="btn ghost sm" type="button" data-act="backup">⬇️ تنزيل نسخة</button>'+
@@ -3353,6 +3774,88 @@ ACT.saveGaragePrice=function(){
 
 ACT.runAudit=function(){var h=$('#auditOut'); if(h){h.innerHTML=auditHTML(); toast('تم التدقيق','ok')}};
 
+/* ---------- شاشة المزامنة ---------- */
+VIEWS.sync=function(){
+  var st=syncState(), m=isMgr(), on=syncOn(), dc=syncDirtyCount();
+  var h='<div class="row" style="margin-bottom:12px"><h2 style="font-size:18px;font-weight:800">المزامنة</h2></div>';
+  h+='<div class="card"><div class="card-h"><h3>حالة المزامنة</h3></div>'+
+    '<div class="stat-line"><span>الوضع</span><b>'+esc(st.t)+'</b></div>'+
+    (SYNC.lastSync?'<div class="stat-line"><span>آخر مزامنة ناجحة</span><b dir="ltr">'+esc(fmtDT(SYNC.lastSync))+'</b></div>':'')+
+    (dc?'<div class="stat-line"><span>تعديلات لسه ما اترفعتش</span><b>'+dc+'</b></div>':'')+
+    (SYNC.lastErr?'<div class="stat-line"><span>آخر مشكلة</span><b style="color:var(--red)">'+esc(SYNC.lastErr)+'</b></div>':'')+
+    '<div class="stat-line"><span>اسم الجهاز</span><b>'+esc(SYNC.device||'—')+'</b></div>'+
+    '<div class="btn-row" style="margin-top:10px">'+
+      '<button class="btn primary sm" type="button" data-act="syncNow">🔄 مزامنة الآن</button>'+
+    '</div></div>';
+  if(m){
+    h+='<div class="card"><div class="card-h"><h3>إعداد المزامنة</h3></div>'+
+      '<div class="tiny muted" style="margin-bottom:10px">الرابط وكلمة السر بيجوا من سكربت الشيت اللي المدير نشرها. الصقهم هنا مرة واحدة على كل جهاز.</div>'+
+      '<div class="field"><label>رابط النشر (/exec)</label><input id="syUrl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" value="'+esc(SYNC.url)+'"></div>'+
+      '<div class="field"><label>كلمة السر</label><input id="syKey" dir="ltr" value="'+esc(SYNC.key)+'"></div>'+
+      '<div class="field"><label>اسم الجهاز</label><input id="syDev" value="'+esc(SYNC.device)+'"></div>'+
+      '<div class="btn-row"><button class="btn primary sm" type="button" data-act="syncSave">حفظ</button>'+
+      '<button class="btn ghost sm" type="button" data-act="syncTest">اختبار الاتصال</button>'+
+      (on?'<button class="btn danger sm" type="button" data-act="syncOff">إيقاف</button>':'')+'</div>'+
+      '<div id="syOut" class="tiny muted" style="margin-top:9px"></div></div>';
+  }else{
+    h+='<div class="card"><div class="tiny muted">إعداد المزامنة بيتعمل من جهاز المدير.</div></div>';
+  }
+  h+='<div class="card"><div class="card-h"><h3>آخر العمليات</h3></div>'+
+    (SYNC.log.length?SYNC.log.slice(0,8).map(function(l){
+      return '<div class="stat-line"><span>'+esc(l.msg)+'</span><b class="tiny muted">'+esc(fmtDT(l.at))+'</b></div>'}).join(''):
+      '<div class="tiny muted">مفيش عمليات لسه.</div>')+'</div>';
+  h+='<div class="card"><div class="card-h"><h3>إزاي بتشتغل</h3></div><div class="tiny muted">'+
+    'كل جهاز شغال لوحده من غير نت. أول ما النت يرجع، الجهاز بياخد آخر نسخة من شيت المدير ويدمجها مع اللي عنده — الطلبات والدفعات بتتضاف مش بتتلغي — وبعدها يرفع نسخته. لو جهازين عدلوا نفس الطلب في نفس الوقت، بتتنقل آخر نسخة والدفعات بتتجمع كلها.</div></div>';
+  return h;
+};
+ACT.syncNow=function(){
+  if(!syncOn()) return toast('المزامنة مش مفعّلة','bad');
+  if(!syncNet()) return toast('مفيش نت دلوقتي','bad');
+  toast('بيزامن…','ok');
+  syncRun();
+  setTimeout(function(){ if(route().p==='sync'){render();} },1600);
+};
+ACT.syncSave=function(){
+  if(!isMgr()) return denyMgr();
+  var u=(($('#syUrl')||{}).value||'').trim();
+  var k=(($('#syKey')||{}).value||'').trim();
+  var d=(($('#syDev')||{}).value||'').trim();
+  if(u&&!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_\-]+\/exec/.test(u)) return toast('الرابط لازم يكون رابط /exec من Apps Script','bad');
+  if(u&&!k) return toast('اكتب كلمة السر كمان','bad');
+  var was=SYNC.url+'|'+SYNC.key;
+  SYNC.url=u;SYNC.key=k;SYNC.device=d||syncAutoName();
+  if(!u){
+    SYNC.on=false;SYNC.mode='off';syncCfgSave();syncBadge();
+    toast('اتوقفت المزامنة','ok');return render();
+  }
+  if(was!==u+'|'+k){SYNC.rev=0;SYNC.lastSync=''}
+  SYNC.on=true;SYNC.mode=syncNet()?'idle':'offline';
+  syncCfgSave();syncBadge();toast('اتحفظ','ok');render();
+  if(syncNet()) setTimeout(syncRun,300);
+};
+ACT.syncTest=function(){
+  if(!isMgr()) return denyMgr();
+  var u=(($('#syUrl')||{}).value||'').trim(), k=(($('#syKey')||{}).value||'').trim();
+  var out=$('#syOut');
+  if(!u||!k){ if(out) out.textContent='اكتب الرابط وكلمة السر الأول.'; return }
+  var su=SYNC.url, sk=SYNC.key;
+  SYNC.url=u;SYNC.key=k;
+  if(out) out.textContent='بنجرب الاتصال…';
+  syncGet(function(err,o){
+    SYNC.url=su;SYNC.key=sk;
+    var box=$('#syOut'); if(!box) return;
+    if(err){ box.textContent='فشل: '+syncErrText(err.message); return }
+    if(o&&o.ok===false){ box.textContent='السكربت رد: '+syncErrText(o.error); return }
+    var n=(o&&o.data&&o.data.orders)?o.data.orders.length:0;
+    box.textContent='تمام ✓ الاتصال شغال · نسخة الشيت rev '+(num(o&&o.rev)||0)+(o&&o.data?(' · فيها '+n+' طلب'):' · الشيت فاضي لسه');
+  });
+};
+ACT.syncOff=function(){
+  if(!isMgr()) return denyMgr();
+  SYNC.url='';SYNC.key='';SYNC.on=false;SYNC.mode='off';SYNC.rev=0;SYNC.lastSync='';
+  syncCfgSave();syncBadge();toast('اتوقفت المزامنة — البيانات فضلت على الجهاز','ok');render();
+};
+
 /* ---------- boot ---------- */
 document.addEventListener('click',function(e){
   var a=e.target.closest('[data-act]');
@@ -3366,6 +3869,7 @@ function boot(){
   loadTimeOffset();
   loadDB();
   applyTheme();
+  syncInit();
   bindLogin();
   setLogos();
   var ls=$('#loginShop'); if(ls) ls.textContent=(DB.settings&&DB.settings.shopName)||'مغسلة أنوش';
@@ -3382,7 +3886,6 @@ function boot(){
   document.addEventListener('visibilitychange',function(){
     if(!document.hidden&&TIME.syncedAt&&(Date.now()-Date.parse(TIME.syncedAt)>600000)) syncClock();
   });
-  if(syncReady()) setTimeout(trySync,1200);
 }
 boot();
 })();
