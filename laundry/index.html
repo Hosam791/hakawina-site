@@ -2287,10 +2287,11 @@ function auditChecks(){
   sal=r2(sal+dailySalaries(m+'-01',t));
   var netExp=r2(ps.cash-(buys+exps+sal));
   rows.push({k:'صافي ربح الشهر',exp:netExp,got:ps.net,note:'المحصّل '+money(ps.cash)+' − مشتريات '+money(buys)+' − مصاريف '+money(exps)+' − مرتبات '+money(sal)});
-  var dueAll=0, totAll=0, paidAll=0;
-  DB.orders.forEach(function(o){ dueAll=r2(dueAll+orderDue(o)); totAll=r2(totAll+orderTotal(o)); paidAll=r2(paidAll+orderPaid(o)) });
+  var dueAll=0, totAll=0, paidAll=0, overAll=0;
+  DB.orders.forEach(function(o){ dueAll=r2(dueAll+orderDue(o)); totAll=r2(totAll+orderTotal(o)); paidAll=r2(paidAll+orderPaid(o)); overAll=r2(overAll+orderOver(o)) });
   rows.push({k:'مستحق على العملاء',exp:dueAll,got:ps.dueAll,note:'مجموع متبقي كل الطلبات'});
-  rows.push({k:'إجمالي الطلبات = المحصّل + المتبقي',exp:totAll,got:r2(paidAll+dueAll),note:'إجمالي '+money(totAll)+' = مدفوع '+money(paidAll)+' + متبقي '+money(dueAll)});
+  rows.push({k:'إجمالي الطلبات = المحصّل + المتبقي',exp:totAll,got:r2(paidAll+dueAll-overAll),
+    note:'إجمالي '+money(totAll)+' = مدفوع '+money(paidAll)+' + متبقي '+money(dueAll)+(overAll>0?(' − دفع زيادة '+money(overAll)):'')});
   var balBad=[], balExp=0, balGot=0;
   (DB.customers||[]).forEach(function(c){
     var sum=0;(c.balanceLog||[]).forEach(function(b){sum=r2(sum+num(b.amount))});
