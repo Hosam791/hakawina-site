@@ -807,6 +807,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
+var APP_VER='2026.12.22-1';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -1086,7 +1087,7 @@ function navGroups(){
   if(m) g.push({t:'الأقسام',items:[['purchases','الخامات والمصاريف','🧾'],['salaries','الرواتب','💰'],
     ['report','التقارير','📈'],['services','الخدمات','🧺']]});
   var sys=[];
-  if(m){sys.push(['audit','تدقيق','🔍'],['logs','السجل','📜'],['staff','الموظفين','👤'],['settings','بيانات المحل','🏪'])}
+  if(m){sys.push(['audit','تدقيق','🔍'],['logs','السجل','📜'],['staff','رواتب الموظفين','👤'],['settings','بيانات المحل','🏪'])}
   sys.push(['more','المزيد','⋯']);
   g.push({t:'النظام',items:sys});
   return g;
@@ -1941,6 +1942,12 @@ AFTER.services=function(){
 
 /* ---------- staff ---------- */
 var USR_EDIT=null, USR_EDIT_FRESH=false;
+function pushPay(u,d,a,t){
+  DB.payroll=DB.payroll||[];
+  DB.payroll.push({id:uid('y'),userId:u.id,date:d,amount:r2(a),type:t==='monthly'?'monthly':'daily',by:CUR.name,at:nowISO()});
+  logAct('payroll.add',u.name,(t==='monthly'?'شهري ':'يومي ')+fmtDate(d)+' · '+money(a));
+  persist(); toast('تم تسجيل المرتب','ok'); render();
+}
 function payFormHTML(u){
   var d=today();
   return '<div class="paybox no-print">'+
@@ -1972,7 +1979,7 @@ VIEWS.staff=function(){
   /* التعديل بيفضل شغال على نفس الشاشة — أي تنقل لشاشة تانية بيرجّع الفورم لإضافة جديدة */
   var eu=USR_EDIT?DB.users.find(function(x){return x.id===USR_EDIT}):null;
   if(!eu) USR_EDIT=null;
-  return '<div class="row" style="margin-bottom:12px"><h2 style="font-size:18px;font-weight:800">الموظفين</h2></div>'+
+  return '<div class="row" style="margin-bottom:12px"><h2 style="font-size:18px;font-weight:800">رواتب الموظفين</h2></div>'+
   '<div class="card"><div class="card-h"><h3 id="usrTitle">'+(eu?('تعديل: '+esc(eu.name)):'إضافة موظف جديد')+'</h3></div>'+
     '<div class="field"><label>الاسم *</label><input id="uName" placeholder="اسم الموظف" value="'+(eu?esc(eu.name):'')+'"></div>'+
     '<div class="grid2"><div class="field"><label>اسم المستخدم *</label><input id="uUser" dir="ltr" placeholder="ahmed" value="'+(eu?esc(eu.username):'')+'"></div>'+
@@ -1981,7 +1988,7 @@ VIEWS.staff=function(){
     '<div class="field"><label>الصلاحية</label><select id="uRole">'+
       '<option value="employee" '+(eu&&eu.role==='employee'?'selected':'')+'>موظف</option>'+
       '<option value="manager" '+(eu&&eu.role==='manager'?'selected':'')+'>مدير (كل الصلاحيات)</option></select></div>'+
-    '<div class="btn-row"><button class="btn primary" type="button" id="uSave">'+(eu?'حفظ التعديل':'إضافة الموظف')+'</button>'+
+    '<div class="btn-row"><button class="btn primary" type="button" id="uSave">'+(eu?'حفظ التعديل':'إضافة موظف')+'</button>'+
     '<button class="btn ghost '+(eu?'':'hidden')+'" type="button" id="uCancel">إلغاء التعديل</button></div></div>'+
   '<div class="sec-title">الحسابات</div><div id="usrList">'+staffListHTML()+'</div>';
 };
@@ -2362,7 +2369,7 @@ VIEWS.salaries=function(){
   if(!isMgr()) return denied();
   if(!SMONTH) SMONTH=today().slice(0,7);
   var emps=DB.users.filter(function(u){return u.role!=='manager'&&u.active!==false});
-  var total=emps.reduce(function(s2,u){return s2+num(u.salary)},0);
+  var total=emps.reduce(function(s2,u){return s2+r2(num(salForMonth(u,SMONTH)))},0);
   var mFrom=SMONTH+'-01', mTo=SMONTH+'-'+pad(new Date(+SMONTH.slice(0,4),+SMONTH.slice(5,7),0).getDate());
   var dayRows=payrollIn(mFrom,mTo,'daily'), monRows=payrollIn(mFrom,mTo,'monthly');
   var dayTotal=r2(dayRows.reduce(function(s2,p){return s2+num(p.amount)},0));
@@ -2375,18 +2382,20 @@ VIEWS.salaries=function(){
     '<div class="tiny muted" style="margin-top:6px">الاتنين بيتخصموا من صافي ربح الشهر في الداشبورد والتقرير. تسجيل دفعة «شهري» بيتحفظ في كشف الموظف ومش بيتحسب مرتين — المرتب الشهري محسوب من خانة المرتب الثابت.</div></div>'+
   (emps.length?emps.map(function(u){
     var att=attIn(u.id,SMONTH), present=att.filter(function(a){return a.status==='present'}).length;
+    var absent=att.filter(function(a){return a.status==='absent'}).length;
     var todayDone=att.some(function(a){return a.date===today()});
     var dueSal=r2(num(salForMonth(u,SMONTH)));
     var paidMon=r2(payrollIn(mFrom,mTo,'monthly').filter(function(p){return p.userId===u.id}).reduce(function(a,p){return r2(a+num(p.amount))},0));
     var paidDay=r2(payrollIn(mFrom,mTo,'daily').filter(function(p){return p.userId===u.id}).reduce(function(a,p){return r2(a+num(p.amount))},0));
     var leftSal=r2(Math.max(0,dueSal-paidMon));
-    return '<div class="card"><div class="card-h"><h3>'+esc(u.name)+'</h3><span class="pill">حضر '+present+' يوم</span></div>'+
+    return '<div class="card"><div class="card-h"><h3>'+esc(u.name)+'</h3><span class="pill">حضر '+present+' يوم'+(absent?(' · غاب '+absent):'')+'</span></div>'+
       '<div class="row" style="align-items:flex-end"><div class="field" style="flex:1;margin:0"><label>الراتب الشهري</label>'+
       '<input id="sal-'+u.id+'" type="number" min="0" step="100" value="'+num(u.salary)+'"></div>'+
       '<button class="btn sm primary" type="button" data-act="saveSalary" data-id="'+u.id+'">حفظ</button></div>'+
       '<div class="stat-line" style="margin-top:8px"><span>المستحق الشهر ده</span><b>'+money(dueSal)+'</b></div>'+
       '<div class="stat-line"><span>اتقبض (شهري)</span><b style="color:var(--mint)">'+money(paidMon)+'</b></div>'+
       (paidDay>0?'<div class="stat-line"><span>اتقبض (يومي)</span><b style="color:var(--gold)">'+money(paidDay)+'</b></div>':'')+
+      '<div class="stat-line"><span>إجمالي اللي اتقبض الشهر ده</span><b>'+money(r2(paidMon+paidDay))+'</b></div>'+
       '<div class="stat-line"><span><b>المتبقي من الراتب</b></span><b style="color:'+(leftSal>0?'var(--amber)':'var(--mint)')+'">'+money(leftSal)+'</b></div>'+
       payFormHTML(u)+
       '<div class="btn-row" style="margin-top:10px">'+
@@ -2596,6 +2605,8 @@ VIEWS.more=function(){
   (isMgr?'<div class="card"><div class="card-h"><h3>الإعدادات والتقارير</h3></div>'+
     '<a class="stat-line" href="#/services"><span>🧺 الخدمات</span><b>›</b></a>'+
     '<a class="stat-line" href="#/purchases"><span>🧾 الخامات والمصاريف</span><b>›</b></a>'+
+    '<div class="stat-line"><span>إصدار النظام</span><b dir="ltr">'+esc(APP_VER)+'</b></div>'+
+    '<button class="btn sm ghost block" type="button" data-act="reloadFresh" style="margin-top:8px">🔄 تحديث للنُسخة الأخيرة</button>'+
     '<a class="stat-line" href="#/salaries"><span>💰 الرواتب والحضور</span><b>›</b></a>'+
     '<a class="stat-line" href="#/report"><span>📊 التقارير</span><b>›</b></a>'+
     '<a class="stat-line" href="#/settings"><span>🏪 بيانات المحل والفاتورة</span><b>›</b></a>'+
@@ -2651,6 +2662,10 @@ var ACT={
     DB.settings=DB.settings||{};
     DB.settings.theme=(v==='dark')?'dark':'light';
     persist(); applyTheme(); setLogos(); render();
+  },
+  reloadFresh:function(){
+    var u=location.origin+location.pathname+'?v='+Date.now()+'#/more';
+    try{ location.replace(u); }catch(e){ location.href=u }
   },
   toggleTheme:function(){
     DB.settings=DB.settings||{};
@@ -2719,10 +2734,18 @@ var ACT={
     var t=(($('#pt-'+id)||{}).value)||'daily';
     if(!a||a<=0) return toast('اكتب المبلغ الأول','bad');
     if(!d) return toast('التاريخ مش مظبوط — اكتبه يوم/شهر/سنة','bad');
-    DB.payroll=DB.payroll||[];
-    DB.payroll.push({id:uid('y'),userId:u.id,date:d,amount:r2(a),type:t==='monthly'?'monthly':'daily',by:CUR.name,at:nowISO()});
-    logAct('payroll.add',u.name,(t==='monthly'?'شهري ':'يومي ')+fmtDate(d)+' · '+money(a));
-    persist(); toast('تم تسجيل المرتب','ok'); render();
+    if(t==='monthly'){
+      var ym=d.slice(0,7);
+      var dueM=r2(num(salForMonth(u,ym)));
+      var paidM=r2((DB.payroll||[]).filter(function(x){return x.userId===u.id&&x.type==='monthly'&&String(x.date).slice(0,7)===ym}).reduce(function(s2,x){return r2(s2+num(x.amount))},0));
+      var leftM=r2(Math.max(0,dueM-paidM));
+      if(a>leftM+0.001){
+        return askConfirm({icon:'💵',title:'الدفعة أكبر من المتبقي',
+          body:'المتبقي من راتب '+u.name+' لشهر '+ym+' هو '+money(leftM)+' والمبلغ '+money(a)+'. لو سجلت، هيبان إنه اتقبض زيادة '+money(r2(a-leftM))+' عن المستحق. تحب تكمل؟',
+          ok:'أيوه سجّل'}).then(function(yes){ if(!yes) return; pushPay(u,d,a,'monthly') });
+      }
+    }
+    pushPay(u,d,a,t);
   },
   delPay:function(id){
     if(!isMgr()) return denyMgr();
