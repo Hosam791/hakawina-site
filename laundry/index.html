@@ -716,9 +716,11 @@ if(typeof window!=='undefined'){
 }
 function logWho(l){
   var u=(l&&l.byId)?(DB.users||[]).find(function(x){return x.id===l.byId}):null;
-  var nm=byName((u&&u.name)||(l&&l.by)||'\u2014');
-  if(!u) return nm;
-  return nm+' \u00B7 '+(u.role==='manager'?'\u0645\u062F\u064A\u0631':'\u0645\u0648\u0638\u0641');
+  var raw=(u&&u.name)||(l&&l.by)||'';
+  var role=u?(u.role==='manager'?'\u0645\u062F\u064A\u0631':'\u0645\u0648\u0638\u0641'):'';
+  if(!raw) return role||'\u2014';
+  if(isPlaceholderName(raw)) return role||'\u0627\u0644\u0645\u062F\u064A\u0631';
+  return role?raw+' \u00B7 '+role:raw;
 }
 function logAct(action,target,details){
   DB.log=DB.log||[];
