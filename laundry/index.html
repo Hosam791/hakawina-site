@@ -3779,9 +3779,9 @@ VIEWS.sync=function(){
   var st=syncState(), m=isMgr(), on=syncOn(), dc=syncDirtyCount();
   var h='<div class="row" style="margin-bottom:12px"><h2 style="font-size:18px;font-weight:800">المزامنة</h2></div>';
   h+='<div class="card"><div class="card-h"><h3>حالة المزامنة</h3></div>'+
-    '<div class="stat-line"><span>الوضع</span><b>'+esc(st.t)+'</b></div>'+
+    '<div class="stat-line" style="gap:8px"><span style="flex:none">الوضع</span><b style="white-space:normal;flex:1;min-width:0;text-align:left">'+esc(st.t)+'</b></div>'+
     (SYNC.lastSync?'<div class="stat-line"><span>آخر مزامنة ناجحة</span><b dir="ltr">'+esc(fmtDT(SYNC.lastSync))+'</b></div>':'')+
-    (dc?'<div class="stat-line"><span>تعديلات لسه ما اترفعتش</span><b>'+dc+'</b></div>':'')+
+    (on&&dc?'<div class="stat-line"><span>تعديلات لسه ما اترفعتش</span><b>'+dc+'</b></div>':'')+
     (SYNC.lastErr?'<div class="stat-line"><span>آخر مشكلة</span><b style="color:var(--red)">'+esc(SYNC.lastErr)+'</b></div>':'')+
     '<div class="stat-line"><span>اسم الجهاز</span><b>'+esc(SYNC.device||'—')+'</b></div>'+
     '<div class="btn-row" style="margin-top:10px">'+
