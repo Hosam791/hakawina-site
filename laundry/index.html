@@ -119,6 +119,7 @@ select{background-image:none}
 .err{background:var(--red-soft);color:var(--red);border-radius:10px;padding:9px 12px;font-size:13px;font-weight:700;margin-bottom:10px}
 /* chips + badges */
 .chips{display:flex;gap:7px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}
+.chips.wrapc{flex-wrap:wrap;overflow-x:visible}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:none;border:1px solid var(--line);background:var(--card);color:#c7d5e6;border-radius:999px;padding:8px 12px;
 font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
@@ -280,6 +281,7 @@ body{background:#fff!important;color:#000!important;padding:0;font-size:12px}
 .lbl{page-break-inside:avoid}
 }
 @media(min-width:1000px){
+.narrow{max-width:820px}
 body{padding-bottom:24px;font-size:15px}
 .shell{display:grid;grid-template-columns:268px 1fr;min-height:100vh}
 .sidebar{display:block;position:sticky;top:0;height:100vh;overflow:auto;background:rgba(8,14,24,.72);
@@ -386,7 +388,7 @@ function r2(v){return Math.round((num(v)+Number.EPSILON)*100)/100}
 function fmtNum(v){var n=Math.abs(r2(v));var dec=(Math.round(n*100)%100===0)?0:2;
   return n.toLocaleString('en-US',{minimumFractionDigits:dec,maximumFractionDigits:2})}
 function fmtQty(v){var n=r2(v);return (Math.round(Math.abs(n)*100)%100===0)?String(Math.round(n)):String(n)}
-function money(n){var v=r2(n);return '\u2066'+(v<0?'-':'')+fmtNum(v)+'\u2069'+'\u00A0ج.م'}
+function money(n){var v=r2(n);return '\u2066\u200E'+(v<0?'-':'')+fmtNum(v)+'\u200E\u2069'+'\u00A0ج.م'}
 function dayOf(iso){var d=new Date(iso);return isNaN(d)?String(iso||'').slice(0,10):localISO(d)}
 function sha256(ascii){
   function rr(v,a){return (v>>>a)|(v<<(32-a))}
@@ -472,7 +474,7 @@ function freshDB(){return{version:4,counter:1000,users:[
   {id:'s2',name:'غسيل عربيات',unit:'عربية',active:true},
   {id:'s3',name:'غسيل موتوسيكلات',unit:'موتوسيكل',active:true},
   {id:'s4',name:'غسيل بطاطين',unit:'قطعة',active:true}],
-  customers:[],orders:[],purchases:[],log:[],attendance:[],
+  customers:[],orders:[],purchases:[],log:[],attendance:[],payroll:[],
   settings:{shopName:'مغسلة أنوش',shopPhone:'',shopAddress:'',footer:'شكراً لتعاملكم معنا'}}}
 function persist(){
   if(DB){DB.meta=DB.meta||{};DB.meta.pending=true;DB.meta.lastLocal=nowISO()}
@@ -598,7 +600,8 @@ function periodStats(f,t){
   var buys=0,exps=0;
   (DB.purchases||[]).forEach(function(p){
     if(p.date>=f&&p.date<=t){ if(p.cat==='exp') exps=r2(exps+num(p.price)); else buys=r2(buys+num(p.price)) }});
-  var months=monthsBetween(f,t), salM=salaryMonthly(), salDaily=dailySalaries(f,t), sal=r2(salM*months.length+salDaily);
+  var months=monthsBetween(f,t).filter(function(m,i2,arr){return arr.indexOf(m)===i2});
+  var salM=salaryMonthly(), salDaily=dailySalaries(f,t), sal=r2(salM*months.length+salDaily);
   var expTotal=r2(buys+exps+sal);
   var dueAll=r2(DB.orders.reduce(function(s2,o){return s2+orderDue(o)},0));
   var qty=r2(os.reduce(function(s2,o){return s2+orderQty(o)},0));
@@ -1263,7 +1266,7 @@ VIEWS.order=function(id){
     '<button class="btn ghost" type="button" data-act="editOrder" data-id="'+o.id+'">✏️ تعديل</button>'+
     '<button class="btn ghost" type="button" data-act="openInvoice" data-id="'+o.id+'">🧾 فاتورة</button>'+
     '<button class="btn ghost" type="button" data-act="openLabel" data-id="'+o.id+'">🏷️ ملصق</button>'+
-    '<button class="btn danger" type="button" data-act="delOrder" data-id="'+o.id+'">حذف</button></div>'+
+    (isMgr()?'<button class="btn danger" type="button" data-act="delOrder" data-id="'+o.id+'">حذف</button>':'')+'</div>'+
   '<div class="tiny muted center" style="margin-top:12px">اتعمل بواسطة '+esc(o.createdBy||'—')+' · '+fmtDT(o.createdAt)+'</div>';
 };
 
@@ -1291,13 +1294,13 @@ function waOfferLink(c){
 }
 VIEWS.customers=function(){
   var follow=DB.customers.filter(function(c){var st2=custStats(c);return st2.count>0&&st2.days>30}).length;
-  return '<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">العملاء</h2><div class="grow"></div>'+
+  return '<div class="narrow"><div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">العملاء</h2><div class="grow"></div>'+
     '<button class="btn primary sm" type="button" data-act="newCustomer">+ عميل جديد</button></div>'+
   '<div class="field" style="margin-bottom:8px"><input id="cq" type="search" placeholder="بحث بالاسم أو التليفون" value="'+esc(CQ.q)+'"></div>'+
-  '<div class="chips"><button type="button" class="chip '+(CQ.follow?'':'on')+'" data-act="custFilter" data-id="all">كل العملاء</button>'+
+  '<div class="chips wrapc"><button type="button" class="chip '+(CQ.follow?'':'on')+'" data-act="custFilter" data-id="all">كل العملاء</button>'+
     '<button type="button" class="chip '+(CQ.follow?'on':'')+'" data-act="custFilter" data-id="follow">محتاجين متابعة ('+follow+')</button>'+
     '<button type="button" class="chip" data-act="exportCustomers">⬇️ تصدير CSV</button></div>'+
-  '<div id="clist"></div>';
+  '<div id="clist"></div></div>';
 };
 function renderCustomers(){
   var host=$('#clist'); if(!host) return;
@@ -1613,7 +1616,7 @@ function reportHTML(){
 VIEWS.report=function(){
   if(!isMgr()) return denied();
   if(!RPT.from){RPT.from=monthStart();RPT.to=today()}
-  return '<div class="row" style="margin-bottom:12px"><h2 style="font-size:18px;font-weight:800">التقارير</h2></div>'+
+  return '<div class="narrow"><div class="row" style="margin-bottom:12px"><h2 style="font-size:18px;font-weight:800">التقارير</h2></div>'+
   '<div class="card no-print"><div class="grid2"><div class="field"><label>من تاريخ</label>'+
       '<input id="rFrom" type="text" inputmode="numeric" placeholder="يوم/شهر/سنة" value="'+esc(dmy(RPT.from))+'"></div>'+
     '<div class="field"><label>إلى تاريخ</label>'+
@@ -1623,6 +1626,7 @@ VIEWS.report=function(){
     '<button class="btn ghost sm" type="button" data-act="printPage">🖨️ طباعة</button>'+
     '<button class="btn ghost sm" type="button" data-act="csvReport">⬇️ تنزيل CSV</button></div></div>'+
   '<div id="rptOut" style="margin-top:12px">'+reportHTML()+'</div>';
+'</div>';
 };
 AFTER.report=function(){
   if(!isMgr()) return;
@@ -1954,9 +1958,9 @@ VIEWS.more=function(){
     '<div class="btn-row"><button class="btn ghost sm" type="button" data-act="backup">⬇️ تنزيل نسخة</button>'+
     '<button class="btn ghost sm" type="button" id="restoreBtn">⬆️ استعادة نسخة</button></div>'+
     '<input id="restoreFile" type="file" accept=".json,application/json" class="hidden"></div>'+
-  '<div class="card"><div class="card-h"><h3>بيانات التجربة</h3></div>'+
+  ((CUR&&CUR.role==='manager')?'<div class="card"><div class="card-h"><h3>بيانات التجربة</h3></div>'+
     '<div class="tiny muted" style="margin-bottom:9px">امسح كل البيانات وابدأ من الأول (مش بيرجع بعد كده).</div>'+
-    '<button class="btn danger sm" type="button" data-act="clearAll">مسح كل البيانات</button></div>'+
+    '<button class="btn danger sm" type="button" data-act="clearAll">مسح كل البيانات</button></div>':'')+
   '<div class="tiny muted center" style="margin:16px 0">نظام إدارة المغسلة · نسخة تجريبية</div>';
 };
 AFTER.more=function(){
@@ -2042,6 +2046,7 @@ var ACT={
     var t=(($('#pt-'+id)||{}).value)||'daily';
     if(!a||a<=0) return toast('اكتب المبلغ الأول','bad');
     if(!d) return toast('التاريخ مش مظبوط — اكتبه يوم/شهر/سنة','bad');
+    DB.payroll=DB.payroll||[];
     DB.payroll.push({id:uid('y'),userId:u.id,date:d,amount:r2(a),type:t==='monthly'?'monthly':'daily',by:CUR.name,at:nowISO()});
     logAct('payroll.add',u.name,(t==='monthly'?'شهري ':'يومي ')+fmtDate(d)+' · '+money(a));
     persist(); toast('تم تسجيل المرتب','ok'); render();
@@ -2093,7 +2098,10 @@ var ACT={
     logAct('customers.export','قايمة العملاء',DB.customers.length+' عميل');persist();
     toast('تم تنزيل قايمة العملاء','ok');
   },
-  newOrderFor:function(id){PENDING_CUST=id;go('new');render()},
+  newOrderFor:function(id){
+    PENDING_CUST=id;
+    if(route().p==='new') render(); else go('new');
+  },
   cancelCustomer:function(){go('customers');render()},
   cancelForm:function(){go('orders');render()},
   printPage:function(){window.print()},
@@ -2135,9 +2143,19 @@ var ACT={
     var o=findOrder(id); if(!o) return;
     var s=el.getAttribute('data-st'); if(!ST[s]) return;
     var from2=ST[o.status]?ST[o.status].l:o.status;
-    o.status=s; if(s==='delivered') o.deliveredAt=nowISO();
-    logAct('order.status','#'+o.no,'من «'+from2+'» إلى «'+ST[s].l+'»');
-    persist();toast('الحالة بقت: '+ST[s].l,'ok');render();
+    var apply=function(){
+      o.status=s; if(s==='delivered') o.deliveredAt=nowISO();
+      logAct('order.status','#'+o.no,'من «'+from2+'» إلى «'+ST[s].l+'»');
+      persist();toast('الحالة بقت: '+ST[s].l,'ok');render();
+    };
+    var due=r2(orderDue(o));
+    if(s==='delivered'&&due>0){
+      askConfirm({icon:'💵',title:'تسليم الطلب #'+o.no+'؟',danger:true,ok:'أيوه سلّم',
+        body:'عليه متبقي '+money(due)+' لسه ما اتدفعش. لو سلّمت، الحالة بتبقى «اتسلّم» والمتبقي هيفضل مسجل على العميل في كشف حسابه.',
+        cancel:'رجوع'}).then(function(yes){ if(yes) apply(); });
+      return;
+    }
+    apply();
   },
   addPayment:function(id){
     var o=findOrder(id); if(!o) return;
@@ -2170,6 +2188,7 @@ var ACT={
     persist();toast('تم تحصيل '+money(due),'ok');render();
   },
   delOrder:function(id){
+    if(!isMgr()) return toast('حذف الطلبات لصاحب المحل بس','bad');
     var o=findOrder(id); if(!o) return;
     askConfirm({icon:'🗑️',title:'حذف الطلب #'+o.no+'؟',danger:true,ok:'أيوه امسح',
       body:'هيتحذف الطلب نهائيًا ومعاه كل الدفعات المسجلة عليه. الخطوة دي مش بترجع.'})
@@ -2267,6 +2286,7 @@ var ACT={
     toast('تم تنزيل النسخة','ok');
   },
   clearAll:function(){
+    if(!isMgr()) return toast('الشاشة دي لصاحب المحل بس','bad');
     askConfirm({icon:'⚠️',title:'مسح كل البيانات؟',danger:true,ok:'أيوه امسح كل حاجة',
       body:'هيتحذف كل العملاء والطلبات والخدمات والموظفين وترجع النسخة فاضية. مفيش رجوع.'})
     .then(function(yes){
