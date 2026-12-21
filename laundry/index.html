@@ -860,6 +860,7 @@ function periodStats(f,t){
     var d=dayOf(p.at); if(d>=f&&d<=t) cash=r2(cash+num(p.amount))})});
   var balIn=balanceIn(f,t), cashPay=cash;
   cash=r2(cash+balIn);
+  var rsplit=orderPayInSplit(f,t), rev=rsplit.total, revCash=rsplit.cash, revBal=rsplit.bal;
   var buys=0,exps=0;
   (DB.purchases||[]).forEach(function(p){
     if(p.date>=f&&p.date<=t){ if(p.cat==='exp') exps=r2(exps+num(p.price)); else buys=r2(buys+num(p.price)) }});
@@ -873,9 +874,27 @@ function periodStats(f,t){
   var qty=r2(os.reduce(function(s2,o){return s2+orderQty(o)},0));
   var fullMonth=(f.slice(0,7)===t.slice(0,7)&&f.slice(8,10)==='01'&&t===monthEndOf(f));
   return {orders:os,count:os.length,qty:qty,total:total,paidOn:paidOn,dueOn:dueOn,cash:cash,cashPay:cashPay,balIn:balIn,
+    rev:rev,revCash:revCash,revBal:revBal,liability:balLiability(),
     buys:buys,exps:exps,sal:sal,salFull:salFull,salMonths:months.length,salDaily:salDaily,
-    expTotal:expTotal,net:r2(cash-expTotal),netPre:r2(cash-(buys+exps+salDaily)),
+    expTotal:expTotal,net:r2(rev-expTotal),netPre:r2(rev-(buys+exps+salDaily)),
     partial:!fullMonth,dueAll:dueAll};
+}
+function orderPayIn(f,t){
+  var v=0;
+  DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){
+    var d=dayOf(p.at); if(d>=f&&d<=t) v=r2(v+num(p.amount))})});
+  return v;
+}
+function orderPayInSplit(f,t){
+  var c=0,b=0;
+  DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){
+    var d=dayOf(p.at); if(d<f||d>t) return;
+    if(payIsCash(p)) c=r2(c+num(p.amount)); else b=r2(b+num(p.amount))})});
+  return {cash:c,bal:b,total:r2(c+b)};
+}
+function balLiability(){
+  var v=0;(DB.customers||[]).forEach(function(c){v=r2(v+num(c.balance))});
+  return v;
 }
 function cashPayBetween(f,t){
   var v=0;
@@ -1092,6 +1111,7 @@ function dashStats(){
   var cashToday=cashPayBetween(t,t), balToday=balanceIn(t,t);
   var cashMonth=cashPayBetween(m+'-01',t), balMonth=balanceIn(m+'-01',t);
   var payToday=r2(cashToday+balToday), payMonth=r2(cashMonth+balMonth);
+  var revToday=orderPayIn(t,t), revMonth=orderPayIn(m+'-01',t);
   DB.orders.forEach(function(o){
     if(o.receivedAt===t) newToday++;
     if(o.status!=='delivered'){active++; if(isLate(o)) late++;}
@@ -1101,7 +1121,8 @@ function dashStats(){
   var top='—', topN=0;
   Object.keys(cnt).forEach(function(k){if(cnt[k]>topN){top=k;topN=cnt[k]}});
   return {payToday:payToday,payMonth:payMonth,cashToday:cashToday,balToday:balToday,
-    cashMonth:cashMonth,balMonth:balMonth,newToday:newToday,active:active,late:late,due:due,top:top,topN:topN};
+    cashMonth:cashMonth,balMonth:balMonth,revToday:revToday,revMonth:revMonth,liability:balLiability(),
+    newToday:newToday,active:active,late:late,due:due,top:top,topN:topN};
 }
 
 function cashSub(cashPay,bal){
@@ -1185,16 +1206,19 @@ VIEWS.dashboard=function(){
     '<button class="btn primary sm" type="button" data-act="newOrder">+ طلب جديد</button></div>'+
     (MEM?'<div class="warnbar">⚠️ المتصفح ده مش بيحفظ البيانات محليًا. افتح الملف في Chrome أو Safari عشان البيانات تتحفظ.</div>':'')+
     '<div class="kpis">'+
-    '<div class="kpi money"><div class="k-l">محصّل النهاردة</div><div class="k-v">'+money(ds.payToday)+'</div><div class="k-s">'+cashSub(ds.cashToday,ds.balToday)+'</div></div>'+
-    '<div class="kpi money"><div class="k-l">محصّل الشهر</div><div class="k-v">'+money(ds.payMonth)+'</div><div class="k-s">'+cashSub(ds.cashMonth,ds.balMonth)+'</div><div class="k-s" style="opacity:.75">من أول '+monthLabel(m)+'</div></div>'+
-    '<div class="kpi '+(ps.net>=0?'':'warn')+'"><div class="k-l">صافي ربح الشهر</div><div class="k-v">'+money(ps.net)+'</div><div class="k-s">محصّل − مصاريف · قبل استكمال مصاريف الشهر</div></div>'+
+    '<div class="kpi money"><div class="k-l">الإيراد الفعلي (النهاردة)</div><div class="k-v">'+money(ds.revToday)+'</div><div class="k-s">دفعات الطلبات — كاش + من الرصيد</div></div>'+
+    '<div class="kpi money"><div class="k-l">كاش داخل (النهاردة)</div><div class="k-v">'+money(ds.payToday)+'</div><div class="k-s">'+cashSub(ds.cashToday,ds.balToday)+'</div><div class="k-s" style="opacity:.75">مش إيراد — شحن الرصيد التزام</div></div>'+
+    '<div class="kpi money"><div class="k-l">الإيراد الفعلي (الشهر)</div><div class="k-v">'+money(ds.revMonth)+'</div><div class="k-s">دفعات الطلبات من أول '+monthLabel(m)+'</div></div>'+
+    '<div class="kpi money"><div class="k-l">كاش داخل (الشهر)</div><div class="k-v">'+money(ds.payMonth)+'</div><div class="k-s">'+cashSub(ds.cashMonth,ds.balMonth)+'</div><div class="k-s" style="opacity:.75">مش إيراد · من أول '+monthLabel(m)+'</div></div>'+
+    '<div class="kpi '+(ps.net>=0?'':'warn')+'"><div class="k-l">صافي ربح الشهر</div><div class="k-v">'+money(ps.net)+'</div><div class="k-s">الإيراد الفعلي − مصاريف · قبل استكمال مصاريف الشهر</div></div>'+
+    '<div class="kpi"><div class="k-l">رصيد عملاء غير مستخدم</div><div class="k-v">'+money(ds.liability)+'</div><div class="k-s">التزام عليك · شحن − المخصوم في الطلبات</div></div>'+
     '<div class="kpi '+(ps.dueAll>0?'warn':'')+'"><div class="k-l">مستحق على العملاء</div><div class="k-v">'+money(ps.dueAll)+'</div><div class="k-s">على كل الطلبات · مش إيراد لحد ما يتدفع</div></div>'+
     '<div class="kpi"><div class="k-l">طلبات شغالة</div><div class="k-v">'+DB.orders.filter(function(o){return o.status!=='delivered'}).length+'</div><div class="k-s">لسه ما اتسلّمتش</div></div>'+
     '<div class="kpi '+(late?'warn':'')+'"><div class="k-l">متأخرة</div><div class="k-v">'+late+'</div><div class="k-s">عدّى ميعاد التسليم</div></div>'+
     '</div>'+
     '<div class="dash-grid" style="margin-top:12px">'+
-      '<div class="card"><div class="card-h"><h3>📊 تحصيل آخر 7 أيام</h3><span class="pill">'+money(cashBetween(addDays(t,-6),t))+'</span></div>'+
-        chart7()+'<div class="tiny muted" style="margin-top:6px">الأرقام دي اللي اتحصّل فعلاً كل يوم (الدفعات).</div></div>'+
+      '<div class="card"><div class="card-h"><h3>💵 كاش داخل آخر 7 أيام</h3><span class="pill">'+money(cashBetween(addDays(t,-6),t))+'</span></div>'+
+        chart7()+'<div class="tiny muted" style="margin-top:6px">كاش داخل كل يوم: دفعات الطلبات الكاش + شحن الرصيد. ده مش إيراد.</div></div>'+
       '<div class="card"><div class="card-h"><h3>🧾 آخر العمليات</h3><a class="small" href="#/logs" style="color:var(--mint);font-weight:700">الكل ›</a></div>'+
         recentOpsHTML(6)+'</div>'+
     '</div>'+
@@ -1205,14 +1229,15 @@ VIEWS.dashboard=function(){
       return '<a class="stage-c" href="#/board"><b>'+n+'</b><span>'+ST[st].l+'</span></a>'}).join('')+'</div></div>'+
     '<div class="card" style="margin-top:12px"><div class="card-h"><h3>💰 حساب شهر '+monthLabel(m)+'</h3>'+
     '<a class="small" href="#/report" style="color:var(--mint);font-weight:700">التقرير ›</a></div>'+
-    '<div class="stat-line"><span>المحصّل من العملاء (كاش)</span><b style="color:var(--green)">'+money(ps.cash)+'</b></div>'+
+    '<div class="stat-line"><span>الإيراد الفعلي (دفعات الطلبات)</span><b style="color:var(--green)">'+money(ps.rev)+'</b></div>'+
+    '<div class="stat-line"><span>كاش داخل (شامل شحن الرصيد)</span><b>'+money(ps.cash)+'</b></div>'+
     '<div class="stat-line"><span>مشتريات (مسحوق وصابون...)</span><b style="color:var(--red)">'+money(-ps.buys)+'</b></div>'+
     '<div class="stat-line"><span>مصاريف التشغيل (كهرباء ومياه وإيجار)</span><b style="color:var(--red)">'+money(-ps.exps)+'</b></div>'+
     '<div class="stat-line"><span>'+salLabel(ps.salMonths,ps.salFull)+'</span><b style="color:var(--red)">'+money(-ps.salFull)+'</b></div>'+
     (ps.salDaily>0?'<div class="stat-line"><span>رواتب يومية ('+monthDays(payrollIn(m+'-01',t,'daily'))+' يوم)</span><b style="color:var(--red)">'+money(-ps.salDaily)+'</b></div>':'')+
     '<div class="totalbar" style="margin-top:10px"><span>صافي الربح<div class="tiny" style="opacity:.8;font-weight:600">قبل استكمال مصاريف الشهر</div></span>'+
     '<span class="tv'+(ps.net<0?' neg':'')+'">'+money(ps.net)+'</span></div>'+
-    '<div class="tiny muted" style="margin-top:8px">المستحق على العملاء ('+money(ps.dueAll)+') مش داخل الإيراد — بيتحسب إيراد وقت ما يتدفع.</div></div>'+
+    '<div class="tiny muted" style="margin-top:8px">شحن الرصيد مش إيراد — رصيد العملاء غير المستخدم ('+money(ps.liability)+') التزام عليك. والمستحق على العملاء ('+money(ps.dueAll)+') بيتحسب إيراد وقت ما يتدفع.</div></div>'+
     (isMgr()?'<div class="card" style="margin-top:12px"><div class="card-h"><h3>🚗 الجراج</h3>'+
       '<a class="small" href="#/garage" style="color:var(--brand-d);font-weight:700">الجراج ›</a></div>'+
       '<div class="stat-line"><span>عربيات في الجراج</span><b>'+plCars(garageActive())+'</b></div>'+
@@ -1905,14 +1930,17 @@ function reportHTML(){
     (unitLine?'<div class="stat-line" style="display:block"><div class="tiny muted">الكميات حسب الوحدة</div>'+
       '<div style="font-weight:800;font-size:13.5px;margin-top:2px">'+unitLine+'</div></div>':'')+
     '<div class="stat-line"><span>إجمالي قيمة الطلبات (استلام في الفترة)</span><b>'+money(r.total)+'</b></div>'+
-    '<div class="stat-line"><span>المحصّل من الطلبات دي</span><b style="color:var(--green)">'+money(r.paidOn)+'</b></div>'+
+    '<div class="stat-line"><span>المدفوع على الطلبات دي</span><b style="color:var(--green)">'+money(r.paidOn)+'</b></div>'+
     '<div class="stat-line"><span>المتبقي على الطلبات دي</span><b style="color:var(--red)">'+money(r.dueOn)+'</b></div>'+
-    '<div class="tiny muted" style="margin:6px 0 2px">المحصّل + المتبقي = إجمالي الطلبات.</div>'+
+    '<div class="tiny muted" style="margin:6px 0 2px">المدفوع + المتبقي = إجمالي الطلبات.</div>'+
     '</div>'+
     '<div class="card"><div class="card-h"><h3>💵 الإيراد والمصروفات</h3><span class="pill">'+(r.partial?'صافي الفترة':'صافي ربح الشهر')+'</span></div>'+
-    '<div class="stat-line"><span>دفع كاش في الفترة (من كل الطلبات)</span><b style="color:var(--green)">'+money(r.cashPay)+'</b></div>'+
-    '<div class="stat-line"><span>شحن رصيد العملاء</span><b style="color:var(--green)">'+money(r.balIn)+'</b></div>'+
-    '<div class="stat-line"><span><b>إجمالي المحصّل</b></span><b style="color:var(--green)">'+money(r.cash)+'</b></div>'+
+    '<div class="stat-line"><span><b>الإيراد الفعلي (دفعات الطلبات)</b></span><b style="color:var(--green)">'+money(r.rev)+'</b></div>'+
+    '<div class="stat-line"><span>منها دفع كاش</span><b>'+money(r.revCash)+'</b></div>'+
+    '<div class="stat-line"><span>منها من رصيد العملاء</span><b>'+money(r.revBal)+'</b></div>'+
+    '<div class="stat-line" style="border-top:1px solid var(--line);margin-top:2px;padding-top:7px"><span>كاش داخل في الفترة (شامل شحن الرصيد)</span><b>'+money(r.cash)+'</b></div>'+
+    '<div class="stat-line"><span>شحن رصيد العملاء (مش إيراد)</span><b>'+money(r.balIn)+'</b></div>'+
+    '<div class="stat-line"><span>رصيد عملاء غير مستخدم حاليًا (التزام)</span><b style="color:var(--amber)">'+money(r.liability)+'</b></div>'+
     '<div class="stat-line"><span>مشتريات (مسحوق وصابون...)</span><b style="color:var(--red)">'+money(-r.buys)+'</b></div>'+
     '<div class="stat-line"><span>مصاريف التشغيل (كهرباء ومياه وإيجار)</span><b style="color:var(--red)">'+money(-r.exps)+'</b></div>'+
     (r.partial?'':'<div class="stat-line"><span>'+salLabel(r.salMonths,r.salFull)+'</span><b style="color:var(--red)">'+money(-r.salFull)+'</b></div>')+
@@ -2277,20 +2305,31 @@ function auditChecks(){
     if(d>=m+'-01'&&d<=t) balMonth=r2(balMonth+v);
   })});
   var ds=dashStats();
-  rows.push({k:'محصّل النهاردة',exp:r2(payCash+balToday),got:ds.payToday,note:'دفع كاش '+money(payCash)+' + شحن رصيد '+money(balToday)});
-  rows.push({k:'محصّل الشهر',exp:r2(cashPayMonth+balMonth),got:ds.payMonth,note:'دفع كاش '+money(cashPayMonth)+' + شحن رصيد '+money(balMonth)});
+  rows.push({k:'كاش داخل النهاردة = دفع كاش + شحن رصيد',exp:r2(payCash+balToday),got:ds.payToday,note:'دفع كاش '+money(payCash)+' + شحن رصيد '+money(balToday)});
+  rows.push({k:'كاش داخل الشهر = دفع كاش + شحن رصيد',exp:r2(cashPayMonth+balMonth),got:ds.payMonth,note:'دفع كاش '+money(cashPayMonth)+' + شحن رصيد '+money(balMonth)});
+  var revMonth=orderPayIn(m+'-01',t);
+  rows.push({k:'الإيراد الفعلي = مجموع دفعات الطلبات',exp:revMonth,got:ds.revMonth,note:'كاش + المخصوم من رصيد العملاء — شحن الرصيد مش داخل هنا'});
   var ps=periodStats(m+'-01',t);
   var buys=0,exps=0;
   (DB.purchases||[]).forEach(function(p){ if(p.date>=m+'-01'&&p.date<=t){ if(p.cat==='exp') exps=r2(exps+num(p.price)); else buys=r2(buys+num(p.price)) }});
   var sal=0;
   DB.users.filter(function(u){return u.role!=='manager'&&u.active!==false}).forEach(function(u){sal=r2(sal+salForMonth(u,m))});
   sal=r2(sal+dailySalaries(m+'-01',t));
-  var netExp=r2(ps.cash-(buys+exps+sal));
-  rows.push({k:'صافي ربح الشهر',exp:netExp,got:ps.net,note:'المحصّل '+money(ps.cash)+' − مشتريات '+money(buys)+' − مصاريف '+money(exps)+' − مرتبات '+money(sal)});
+  var netExp=r2(revMonth-(buys+exps+sal));
+  rows.push({k:'صافي ربح الشهر = الإيراد الفعلي − المشتريات − المصاريف − المرتبات',exp:netExp,got:ps.net,
+    note:'الإيراد الفعلي '+money(revMonth)+' − مشتريات '+money(buys)+' − مصاريف '+money(exps)+' − مرتبات '+money(sal)});
+  var topAll=0, usedAll=0;
+  (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){
+    if(b.reversal) return;
+    var v=num(b.amount);
+    if(v>0) topAll=r2(topAll+v); else if(v<0) usedAll=r2(usedAll-v);
+  })});
+  rows.push({k:'رصيد عملاء غير مستخدم = الشحن − المخصوم في الطلبات',exp:r2(topAll-usedAll),got:balLiability(),
+    note:'شحن '+money(topAll)+' − مخصوم '+money(usedAll)});
   var dueAll=0, totAll=0, paidAll=0, overAll=0;
   DB.orders.forEach(function(o){ dueAll=r2(dueAll+orderDue(o)); totAll=r2(totAll+orderTotal(o)); paidAll=r2(paidAll+orderPaid(o)); overAll=r2(overAll+orderOver(o)) });
   rows.push({k:'مستحق على العملاء',exp:dueAll,got:ps.dueAll,note:'مجموع متبقي كل الطلبات'});
-  rows.push({k:'إجمالي الطلبات = المحصّل + المتبقي',exp:totAll,got:r2(paidAll+dueAll-overAll),
+  rows.push({k:'إجمالي الطلبات = المدفوع + المتبقي',exp:totAll,got:r2(paidAll+dueAll-overAll),
     note:'إجمالي '+money(totAll)+' = مدفوع '+money(paidAll)+' + متبقي '+money(dueAll)+(overAll>0?(' − دفع زيادة '+money(overAll)):'')});
   var balBad=[], balExp=0, balGot=0;
   (DB.customers||[]).forEach(function(c){
@@ -2720,9 +2759,14 @@ var ACT={
     var rr=periodStats(RPT.from,RPT.to);
     lines.push('');
     lines.push('"إجمالي قيمة الطلبات","","","","","'+rr.total+'","","","","","",""');
-    lines.push('"المحصّل من الطلبات دي","","","","","","'+rr.paidOn+'","","","","",""');
+    lines.push('"المدفوع على الطلبات دي","","","","","","'+rr.paidOn+'","","","","",""');
     lines.push('"المتبقي على الطلبات دي","","","","","","","'+rr.dueOn+'","","","",""');
-    lines.push('"كاش محصّل في الفترة","","","","","","'+rr.cash+'","","","","",""');
+    lines.push('"الإيراد الفعلي (دفعات الطلبات)","","","","","","'+rr.rev+'","","","","",""');
+    lines.push('"منها دفع كاش","","","","","","'+rr.revCash+'","","","","",""');
+    lines.push('"منها من رصيد العملاء","","","","","","'+rr.revBal+'","","","","",""');
+    lines.push('"كاش داخل في الفترة (شامل شحن الرصيد)","","","","","","'+rr.cash+'","","","","",""');
+    lines.push('"شحن رصيد العملاء (مش إيراد)","","","","","","'+rr.balIn+'","","","","",""');
+    lines.push('"رصيد عملاء غير مستخدم (التزام)","","","","","","'+rr.liability+'","","","","",""');
     lines.push('"مشتريات","","","","","","","","","","'+rr.buys+'",""');
     lines.push('"مصاريف تشغيل","","","","","","","","","","'+rr.exps+'",""');
     lines.push('"رواتب","","","","","","","","","","'+rr.sal+'",""');
