@@ -808,10 +808,10 @@ function logout(){CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}locatio
 
 /* ---------- domain ---------- */
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
-ironing:{l:'كي',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
+ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
-var NEXT_LBL={received:'ابدأ الغسيل',washing:'خلص الغسيل (يبقى كي)',ironing:'جاهز للتسليم',ready:'اتسلّم'};
-var ST_SHORT={received:'مستلم',washing:'غسيل',ironing:'كي',ready:'جاهز',delivered:'اتسلّم'};
+var NEXT_LBL={received:'ابدأ الغسيل',washing:'خلص الغسيل (يبقى عصر وتنشيف)',ironing:'جاهز للتسليم',ready:'اتسلّم'};
+var ST_SHORT={received:'مستلم',washing:'غسيل',ironing:'عصر وتنشيف',ready:'جاهز',delivered:'اتسلّم'};
 function orderGross(o){return r2((o.items||[]).reduce(function(s,i){return s+r2(num(i.qty)*num(i.price))},0)+num(o.deliveryFee))}
 function orderDisc(o){
   var g=orderGross(o), v=num(o&&o.discVal);
@@ -1323,7 +1323,7 @@ VIEWS.dashboard=function(){
 
 /* ---------- orders list ---------- */
 var OQ={q:'',st:'all'};
-var CHIPDEF=[['all','الكل'],['received','مستلم'],['washing','تحت الغسيل'],['ironing','كي'],['ready','جاهز'],['delivered','اتسلّم'],['late','متأخرة']];
+var CHIPDEF=[['all','الكل'],['received','مستلم'],['washing','تحت الغسيل'],['ironing','عصر وتنشيف'],['ready','جاهز'],['delivered','اتسلّم'],['late','متأخرة']];
 function chipsHTML(){return CHIPDEF.map(function(c){
   return '<button type="button" class="chip '+(OQ.st===c[0]?'on':'')+'" data-act="stFilter" data-id="'+c[0]+'">'+c[1]+'</button>'}).join('')}
 function orderMatches(o){
@@ -1641,7 +1641,7 @@ function waStatusLine(o){
   var s=o.status;
   if(s==='delivered') return 'تم تسليم الطلب — شكراً لتعاملكم ✅';
   if(s==='ready') return 'تم الانتهاء من الغسيل — طلبك جاهز للاستلام ✅';
-  if(s==='ironing') return 'تم الانتهاء من الغسيل — جاري الكي';
+  if(s==='ironing') return 'تم الانتهاء من الغسيل — جاري العصر والتنشيف';
   if(s==='washing') return 'طلبك تحت الغسيل';
   return 'استلمنا طلبك — هيبدأ الغسيل في أقرب وقت';
 }
