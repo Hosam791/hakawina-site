@@ -30,10 +30,10 @@ border-bottom:1px solid var(--line);padding:9px 14px;display:flex;align-items:ce
 .topbar .brand{display:flex;align-items:center;gap:9px;min-width:0}
 .logo{width:44px;height:44px;border-radius:50%;background:transparent;display:grid;place-items:center;flex:none;overflow:hidden}
 .logo img{width:100%;height:100%;object-fit:cover;display:block}
-.inv-word{width:86%;max-width:300px;height:auto;display:block;margin:0 auto 6px}
+.inv-word{width:86%;max-width:300px;height:auto;aspect-ratio:640/288;object-fit:contain;display:block;margin:0 auto 6px}
 .lbl-logo{width:34px;height:34px;border-radius:50%;display:block;margin:0 auto 5px}
 .stmt-head{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
-.stmt-word{width:86%;max-width:210px;height:auto;display:block;background:#fff;border-radius:12px;padding:10px 14px;box-sizing:border-box;margin:0 auto 10px}
+.stmt-word{width:86%;max-width:210px;height:auto;aspect-ratio:640/288;object-fit:contain;display:block;background:#fff;border-radius:12px;padding:10px 14px;box-sizing:border-box;margin:0 auto 10px}
 .paybox{margin-top:10px;border-top:1px dashed var(--line);padding-top:10px}
 .brand-txt{font-weight:800;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brand-sub{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -213,7 +213,7 @@ white-space:normal;line-height:1.35}
 .inv-table td.nw,.inv-table th.nw{white-space:nowrap}
 .inv-tot{display:flex;flex-direction:column;margin-inline-start:auto;max-width:320px;width:100%}
 .inv .stat-line{border-bottom:1px solid #e6ecf2;color:#243244}
-.inv-foot{margin-top:16px;border-top:1px dashed #dbe3ec;padding-top:10px;font-size:11.5px;color:#5b6b7c;text-align:center}
+.inv-foot{margin-top:16px;border-top:1px dashed #dbe3ec;padding-top:10px;font-size:12.5px;font-weight:700;color:#33465c;text-align:center}
 /* stages + board */
 .stage-row{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .stage-c{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:8px 3px;text-align:center;display:block}
@@ -759,7 +759,7 @@ function renderAlert(){
   if(!late){el.classList.add('hidden');el.innerHTML='';return}
   el.classList.remove('hidden');
   el.innerHTML='<a href="#/orders" data-act="goLate" style="display:flex;align-items:center;gap:8px;width:100%;color:inherit;text-decoration:none">'+
-    '<span class="ab-ic">⚠️</span><span>في '+late+' طلبات متأخرة عن ميعادها — اضغط تشوفها</span></a>';
+    '<span class="ab-ic">⚠️</span><span>في '+late+' طلبات متأخرة عن ميعادها — اضغط لعرضها</span></a>';
 }
 var VIEWS={};
 function render(){
@@ -1245,7 +1245,7 @@ VIEWS.order=function(id){
   '<div class="card"><div class="card-h"><h3>مرحلة الطلب</h3><span class="badge '+st.c+'">'+st.l+'</span></div>'+
     (idx<ST_ORDER.length-1?'<button class="btn primary block no-print" type="button" data-act="nextStatus" data-id="'+o.id+'" style="margin-bottom:10px">➡️ '+NEXT_LBL[o.status]+'</button>':'<div class="tiny muted center" style="margin-bottom:8px">الطلب اتسلّم خلاص ✓</div>')+
     '<div class="stepper">'+steps+'</div>'+
-    '<div class="tiny muted center">أو اضغط على أي مرحلة تنقلها عليها فورًا</div></div>'+
+    '<div class="tiny muted center">أو اضغط على المرحلة اللي عايز تنقلها عليها فورًا</div></div>'+
   '<div class="card"><div class="card-h"><h3>🧺 الخدمات</h3></div>'+items+
     (num(o.deliveryFee)>0?'<div class="stat-line"><span>🚚 توصيل للبيت</span><b>'+money(o.deliveryFee)+'</b></div>':'')+
     '<div class="totalbar" style="margin-top:8px"><span>الإجمالي</span><span class="tv">'+money(total)+'</span></div></div>'+
@@ -1480,11 +1480,12 @@ function payFormHTML(u){
   return '<div class="paybox no-print">'+
     '<div class="tiny muted" style="margin-bottom:6px">تسجيل مرتب</div>'+
     '<div class="grid2">'+
-      '<div class="field" style="margin:0"><label>اليوم</label><input type="date" id="pd-'+u.id+'" value="'+d+'"></div>'+
+      '<div class="field" style="margin:0"><label>اليوم</label><input id="pd-'+u.id+'" type="text" inputmode="numeric" placeholder="يوم/شهر/سنة" value="'+dmy(d)+'"></div>'+
       '<div class="field" style="margin:0"><label>المبلغ</label><input type="number" min="0" step="10" inputmode="decimal" id="pa-'+u.id+'" placeholder="0"></div>'+
     '</div>'+
     '<div class="field" style="margin:8px 0 0"><label>النوع</label><select id="pt-'+u.id+'">'+
       '<option value="daily">يومي</option><option value="monthly">شهري</option></select></div>'+
+    '<div class="tiny muted" style="margin-top:6px">الشكل: يوم/شهر/سنة — مثال: 21/12/2026</div>'+
     '<div class="btn-row" style="margin-top:8px"><button class="btn sm primary" type="button" data-act="addPay" data-id="'+u.id+'">تسجيل الدفع</button>'+
     '<a class="btn sm ghost" href="#/emp/'+u.id+'">كشف الموظف</a></div></div>';
 }
@@ -2034,11 +2035,12 @@ var ACT={
   },
   addPay:function(id){
     var u=DB.users.find(function(x){return x.id===id}); if(!u) return;
-    var d=($('#pd-'+id)||{}).value||today();
+    var dRaw=(($('#pd-'+id)||{}).value||'').trim();
+    var d=parseDMY(dRaw,'');
     var a=num(($('#pa-'+id)||{}).value);
     var t=(($('#pt-'+id)||{}).value)||'daily';
     if(!a||a<=0) return toast('اكتب المبلغ الأول','bad');
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) return toast('اختار اليوم','bad');
+    if(!d) return toast('التاريخ مش مظبوط — اكتبه يوم/شهر/سنة','bad');
     DB.payroll.push({id:uid('y'),userId:u.id,date:d,amount:r2(a),type:t==='monthly'?'monthly':'daily',by:CUR.name,at:nowISO()});
     logAct('payroll.add',u.name,(t==='monthly'?'شهري ':'يومي ')+fmtDate(d)+' · '+money(a));
     persist(); toast('تم تسجيل المرتب','ok'); render();
