@@ -2318,14 +2318,14 @@ function auditChecks(){
   var netExp=r2(revMonth-(buys+exps+sal));
   rows.push({k:'صافي ربح الشهر = الإيراد الفعلي − المشتريات − المصاريف − المرتبات',exp:netExp,got:ps.net,
     note:'الإيراد الفعلي '+money(revMonth)+' − مشتريات '+money(buys)+' − مصاريف '+money(exps)+' − مرتبات '+money(sal)});
-  var topAll=0, usedAll=0;
+  var topAll=0, usedAll=0, revAll=0;
   (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){
-    if(b.reversal) return;
     var v=num(b.amount);
+    if(b.reversal){ revAll=r2(revAll+v); return }
     if(v>0) topAll=r2(topAll+v); else if(v<0) usedAll=r2(usedAll-v);
   })});
-  rows.push({k:'رصيد عملاء غير مستخدم = الشحن − المخصوم في الطلبات',exp:r2(topAll-usedAll),got:balLiability(),
-    note:'شحن '+money(topAll)+' − مخصوم '+money(usedAll)});
+  rows.push({k:'رصيد عملاء غير مستخدم = الشحن − المخصوم + مرتجع الرصيد',exp:r2(topAll-usedAll+revAll),got:balLiability(),
+    note:'شحن '+money(topAll)+' − مخصوم '+money(usedAll)+(revAll?(' + مرتجع رصيد '+money(revAll)):'')});
   var dueAll=0, totAll=0, paidAll=0, overAll=0;
   DB.orders.forEach(function(o){ dueAll=r2(dueAll+orderDue(o)); totAll=r2(totAll+orderTotal(o)); paidAll=r2(paidAll+orderPaid(o)); overAll=r2(overAll+orderOver(o)) });
   rows.push({k:'مستحق على العملاء',exp:dueAll,got:ps.dueAll,note:'مجموع متبقي كل الطلبات'});
