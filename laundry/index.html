@@ -785,6 +785,11 @@ function loadDB(){try{var raw=localStorage.getItem(KEY);DB=raw?JSON.parse(raw):n
   if(num(DB.version)<4){
     DB.services.forEach(function(sv){if(String(sv.name).indexOf('موتوسيكل')>-1&&sv.unit==='عربية') sv.unit='موتوسيكل'});
     DB.version=4;persist();
+  }
+  if(num(DB.version)<5){
+    /* ترحيل: أي دفعة زيادة قديمة بتتحول رصيد للعميل */
+    DB.orders.forEach(function(o){ syncOver(o,true,true) });
+    DB.version=5;persist();
   }}
 function setSession(u){CUR=u;try{sessionStorage.setItem(SKEY,u.id)}catch(e){}}
 function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(e){}
@@ -809,14 +814,14 @@ function overCredited(o){
   return s;
 }
 /* أي دفعة زيادة عن إجمالي الطلب بتتحول رصيد للعميل (التزام) — مش إيراد */
-function syncOver(o,quiet){
+function syncOver(o,quiet,sys){
   var c=findCustomer(o.customerId); if(!c) return 0;
   var delta=r2(orderOver(o)-overCredited(o));
   if(Math.abs(delta)<0.01) return 0;
   c.balance=r2(num(c.balance)+delta);
   c.balanceLog=c.balanceLog||[];
-  c.balanceLog.push({at:nowISO(),amount:delta,by:CUR.name,over:true,overOrder:o.id,
-    note:(delta>0?'دفعة زيادة — طلب #'+o.no:'تسوية زيادة — طلب #'+o.no)});
+  c.balanceLog.push({at:nowISO(),amount:delta,by:sys?'النظام':((CUR&&CUR.name)||'—'),over:true,overOrder:o.id,
+    note:(delta>0?'دفعة زيادة — طلب #'+o.no:'تسوية زيادة — طلب #'+o.no)+(sys?' (تسوية تلقائية)':'')});
   if(!quiet) logAct(delta>0?'balance.over':'balance.over.back',c.name,
     (delta>0?('اتحول '+money(delta)+' لرصيد'):('اتسحب '+money(-delta)+' من الرصيد'))+' — دفعة زيادة طلب #'+o.no);
   return delta;
