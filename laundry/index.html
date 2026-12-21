@@ -803,9 +803,51 @@ function orderPaid(o){return r2((o.payments||[]).reduce(function(s,p){return s+n
 function orderQty(o){return r2((o.items||[]).reduce(function(s,i){return s+num(i.qty)},0))}
 function orderDue(o){return r2(Math.max(0,orderTotal(o)-orderPaid(o)))}
 function orderOver(o){return r2(Math.max(0,orderPaid(o)-orderTotal(o)))}
+function overCredited(o){
+  var c=findCustomer(o.customerId),s=0;
+  ((c&&c.balanceLog)||[]).forEach(function(b){if(b.overOrder===o.id) s=r2(s+num(b.amount))});
+  return s;
+}
+/* أي دفعة زيادة عن إجمالي الطلب بتتحول رصيد للعميل (التزام) — مش إيراد */
+function syncOver(o,quiet){
+  var c=findCustomer(o.customerId); if(!c) return 0;
+  var delta=r2(orderOver(o)-overCredited(o));
+  if(Math.abs(delta)<0.01) return 0;
+  c.balance=r2(num(c.balance)+delta);
+  c.balanceLog=c.balanceLog||[];
+  c.balanceLog.push({at:nowISO(),amount:delta,by:CUR.name,over:true,overOrder:o.id,
+    note:(delta>0?'دفعة زيادة — طلب #'+o.no:'تسوية زيادة — طلب #'+o.no)});
+  if(!quiet) logAct(delta>0?'balance.over':'balance.over.back',c.name,
+    (delta>0?('اتحول '+money(delta)+' لرصيد'):('اتسحب '+money(-delta)+' من الرصيد'))+' — دفعة زيادة طلب #'+o.no);
+  return delta;
+}
+/* الإيراد الفعلي لكل طلب = المدفوع بحد أقصى إجمالي الطلب */
+function orderRev(o,f,t){
+  var cap=orderTotal(o), used=0, v=0;
+  (o.payments||[]).slice().sort(function(a,b){return String(a.at)<String(b.at)?-1:1}).forEach(function(p){
+    var amt=num(p.amount); if(amt<=0) return;
+    var room=r2(cap-used); if(room<=0.001) return;
+    var take=Math.min(amt,room); used=r2(used+take);
+    var d=dayOf(p.at); if(d>=f&&d<=t) v=r2(v+take);
+  });
+  return v;
+}
+function orderRevSplit(o,f,t){
+  var cap=orderTotal(o), used=0, c=0, b=0;
+  (o.payments||[]).slice().sort(function(a,b2){return String(a.at)<String(b2.at)?-1:1}).forEach(function(p){
+    var amt=num(p.amount); if(amt<=0) return;
+    var room=r2(cap-used); if(room<=0.001) return;
+    var take=Math.min(amt,room); used=r2(used+take);
+    var d=dayOf(p.at); if(d<f||d>t) return;
+    if(payIsCash(p)) c=r2(c+take); else b=r2(b+take);
+  });
+  return {cash:c,bal:b,total:r2(c+b)};
+}
 function payIsCash(p){return !(p&&(p.src==='balance'||p.by==='رصيد العميل'))}
 function balanceIn(f,t){var v=0;(DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){
-  if(num(b.amount)>0&&!b.reversal){var d=dayOf(b.at);if(d&&d>=f&&d<=t) v=r2(v+num(b.amount))}})});return v}
+  if(num(b.amount)>0&&!b.reversal&&!b.over){var d=dayOf(b.at);if(d&&d>=f&&d<=t) v=r2(v+num(b.amount))}})});return v}
+function overIn(f,t){var v=0;(DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){
+  if(!b.over) return;var d=dayOf(b.at);if(d&&d>=f&&d<=t) v=r2(v+num(b.amount))})});return v}
 function monthDays(list){var o={};list.forEach(function(p){if(p&&p.date)o[p.date]=1});return Object.keys(o).length}
 function monthEndOf(d){var dt=new Date(d+'T12:00:00');if(isNaN(dt))return d;return localISO(new Date(dt.getFullYear(),dt.getMonth()+1,0)).slice(0,10)}
 function salForMonth(u,ym){var log=(u&&u.salaryLog)||[];var use=log.filter(function(e){return String(e.at||'').slice(0,7)<=ym});if(use.length){use.sort(function(a,b){return String(a.at)<String(b.at)?-1:1});return num(use[use.length-1].value)}return num(u&&u.salary)}
@@ -873,7 +915,7 @@ function periodStats(f,t){
   var dueAll=r2(DB.orders.reduce(function(s2,o){return s2+orderDue(o)},0));
   var qty=r2(os.reduce(function(s2,o){return s2+orderQty(o)},0));
   var fullMonth=(f.slice(0,7)===t.slice(0,7)&&f.slice(8,10)==='01'&&t===monthEndOf(f));
-  return {orders:os,count:os.length,qty:qty,total:total,paidOn:paidOn,dueOn:dueOn,cash:cash,cashPay:cashPay,balIn:balIn,
+  return {orders:os,count:os.length,qty:qty,total:total,paidOn:paidOn,dueOn:dueOn,cash:cash,cashPay:cashPay,balIn:balIn,overIn:overIn(f,t),
     rev:rev,revCash:revCash,revBal:revBal,liability:balLiability(),
     buys:buys,exps:exps,sal:sal,salFull:salFull,salMonths:months.length,salDaily:salDaily,
     expTotal:expTotal,net:r2(rev-expTotal),netPre:r2(rev-(buys+exps+salDaily)),
@@ -881,15 +923,12 @@ function periodStats(f,t){
 }
 function orderPayIn(f,t){
   var v=0;
-  DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){
-    var d=dayOf(p.at); if(d>=f&&d<=t) v=r2(v+num(p.amount))})});
+  DB.orders.forEach(function(o){ v=r2(v+orderRev(o,f,t)) });
   return v;
 }
 function orderPayInSplit(f,t){
   var c=0,b=0;
-  DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){
-    var d=dayOf(p.at); if(d<f||d>t) return;
-    if(payIsCash(p)) c=r2(c+num(p.amount)); else b=r2(b+num(p.amount))})});
+  DB.orders.forEach(function(o){var s2=orderRevSplit(o,f,t); c=r2(c+s2.cash); b=r2(b+s2.bal)});
   return {cash:c,bal:b,total:r2(c+b)};
 }
 function balLiability(){
@@ -910,7 +949,7 @@ function chart7(){
   var vals=days.map(function(d){
     var v=0;
     DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){if(payIsCash(p)&&dayOf(p.at)===d) v=r2(v+num(p.amount))})});
-    (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){if(num(b.amount)>0&&!b.reversal&&dayOf(b.at)===d) v=r2(v+num(b.amount))})});
+    (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){if(num(b.amount)>0&&!b.reversal&&!b.over&&dayOf(b.at)===d) v=r2(v+num(b.amount))})});
     return v});
   var max=Math.max.apply(null,vals.concat([1]));
   return '<div class="chart">'+days.map(function(d,i2){
@@ -1496,7 +1535,8 @@ function saveOrder(){
     var o=findOrder(FORM.id);
     o.customerId=cust.id;o.customerName=cust.name;o.customerPhone=cust.phone;o.items=items;
     o.receivedAt=rec;o.dueAt=due;o.notes=notes;o.fulfillment=FORM.fulfillment;o.deliveryFee=fee;
-    logAct('order.edit','#'+o.no,'العميل: '+cust.name+' · الإجمالي: '+money(orderTotal(o)));
+    var oExtra=syncOver(o);
+    logAct('order.edit','#'+o.no,'العميل: '+cust.name+' · الإجمالي: '+money(orderTotal(o))+(oExtra>0?(' · زيادة '+money(oExtra)+' اتحولت رصيد'):''));
     persist();toast('تم تعديل الطلب','ok');go('order/'+o.id);render();return;
   }
   var useBal=useBalWanted;
@@ -1940,6 +1980,7 @@ function reportHTML(){
     '<div class="stat-line"><span>منها من رصيد العملاء</span><b>'+money(r.revBal)+'</b></div>'+
     '<div class="stat-line" style="border-top:1px solid var(--line);margin-top:2px;padding-top:7px"><span>كاش داخل في الفترة (شامل شحن الرصيد)</span><b>'+money(r.cash)+'</b></div>'+
     '<div class="stat-line"><span>شحن رصيد العملاء (مش إيراد)</span><b>'+money(r.balIn)+'</b></div>'+
+    '<div class="stat-line"><span>دفعات زيادة اتحولت لرصيد</span><b>'+money(r.overIn)+'</b></div>'+
     '<div class="stat-line"><span>رصيد عملاء غير مستخدم حاليًا (التزام)</span><b style="color:var(--amber)">'+money(r.liability)+'</b></div>'+
     '<div class="stat-line"><span>مشتريات (مسحوق وصابون...)</span><b style="color:var(--red)">'+money(-r.buys)+'</b></div>'+
     '<div class="stat-line"><span>مصاريف التشغيل (كهرباء ومياه وإيجار)</span><b style="color:var(--red)">'+money(-r.exps)+'</b></div>'+
@@ -2073,7 +2114,7 @@ VIEWS.invoice=function(id){
       '<div class="stat-line"><span>الإجمالي</span><b>'+money(total)+'</b></div>'+
       '<div class="stat-line"><span>المدفوع</span><b style="color:var(--green)">'+money(paid)+'</b></div>'+
       '<div class="stat-line"><span>المتبقي</span><b style="color:'+(due>0?'var(--red)':'var(--green)')+'">'+money(due)+'</b></div>'+
-      (orderOver(o)>0?'<div class="stat-line"><span>مدفوع زيادة</span><b>'+money(orderOver(o))+'</b></div>':'')+'</div>'+
+      (orderOver(o)>0?'<div class="stat-line"><span>مدفوع زيادة (رصيد للعميل)</span><b>'+money(orderOver(o))+'</b></div>':'')+'</div>'+
     (o.notes?'<div class="tiny muted" style="margin-top:8px">ملاحظات: '+esc(o.notes)+'</div>':'')+
     '<div class="inv-foot">'+esc(st.shopName||'مغسلة أنوش')+(st.footer?' · '+esc(st.footer):'')+'</div></div>';
 };
@@ -2299,7 +2340,7 @@ function auditChecks(){
     if(d>=m+'-01'&&d<=t){ payMonth=r2(payMonth+v); cashPayMonth=r2(cashPayMonth+v) }
   })});
   (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){
-    if(b.reversal||num(b.amount)<=0) return;
+    if(b.reversal||b.over||num(b.amount)<=0) return;
     var d=dayOf(b.at), v=num(b.amount);
     if(d===t) balToday=r2(balToday+v);
     if(d>=m+'-01'&&d<=t) balMonth=r2(balMonth+v);
@@ -2318,14 +2359,26 @@ function auditChecks(){
   var netExp=r2(revMonth-(buys+exps+sal));
   rows.push({k:'صافي ربح الشهر = الإيراد الفعلي − المشتريات − المصاريف − المرتبات',exp:netExp,got:ps.net,
     note:'الإيراد الفعلي '+money(revMonth)+' − مشتريات '+money(buys)+' − مصاريف '+money(exps)+' − مرتبات '+money(sal)});
-  var topAll=0, usedAll=0, revAll=0;
+  var topAll=0, usedAll=0, revAll=0, overAll=0;
   (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){
     var v=num(b.amount);
+    if(b.over){ overAll=r2(overAll+v); return }
     if(b.reversal){ revAll=r2(revAll+v); return }
     if(v>0) topAll=r2(topAll+v); else if(v<0) usedAll=r2(usedAll-v);
   })});
-  rows.push({k:'رصيد عملاء غير مستخدم = الشحن − المخصوم + مرتجع الرصيد',exp:r2(topAll-usedAll+revAll),got:balLiability(),
-    note:'شحن '+money(topAll)+' − مخصوم '+money(usedAll)+(revAll?(' + مرتجع رصيد '+money(revAll)):'')});
+  rows.push({k:'رصيد عملاء غير مستخدم = الشحن − المخصوم + مرتجع الرصيد + دفعات الزيادة',exp:r2(topAll-usedAll+revAll+overAll),got:balLiability(),
+    note:'شحن '+money(topAll)+' − مخصوم '+money(usedAll)+(revAll?(' + مرتجع رصيد '+money(revAll)):'')+(overAll?(' + دفعات زيادة '+money(overAll)):'')});
+  var revCap=0, overViol=[];
+  DB.orders.forEach(function(o){ var tt=orderTotal(o), pp=orderPaid(o); revCap=r2(revCap+Math.min(pp,tt)); if(pp>tt+0.009) overViol.push('#'+o.no) });
+  var revAllTime=orderPayIn('0000-01-01','9999-12-31');
+  rows.push({k:'الإيراد الفعلي لكل طلب ≤ إجمالي الطلب',exp:revCap,got:revAllTime,
+    note:'طلبات مدفوعة زيادة: '+(overViol.length?overViol.join(' · '):'مفيش')+' — الزيادة بتتحول رصيد مش إيراد'});
+  var overExp=0;
+  DB.orders.forEach(function(o){ if(findCustomer(o.customerId)) overExp=r2(overExp+orderOver(o)) });
+  var overCred=0;
+  (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){ if(b.over) overCred=r2(overCred+num(b.amount)) })});
+  rows.push({k:'دفعات الزيادة = اللي اتحول لرصيد العملاء',exp:overExp,got:overCred,
+    note:'زيادة '+money(overExp)+' — متحوّلة رصيد '+money(overCred)});
   var dueAll=0, totAll=0, paidAll=0, overAll=0;
   DB.orders.forEach(function(o){ dueAll=r2(dueAll+orderDue(o)); totAll=r2(totAll+orderTotal(o)); paidAll=r2(paidAll+orderPaid(o)); overAll=r2(overAll+orderOver(o)) });
   rows.push({k:'مستحق على العملاء',exp:dueAll,got:ps.dueAll,note:'مجموع متبقي كل الطلبات'});
@@ -2625,10 +2678,19 @@ var ACT={
     var v=r2(num(($('#payAmt')||{}).value));
     if(v<=0) return toast('اكتب مبلغ صحيح','bad');
     var rem=orderDue(o);
-    if(v>rem+0.001) return toast('المبلغ أكبر من المتبقي ('+money(rem)+') — عدّل المبلغ','bad');
-    o.payments.push({id:uid('p'),amount:v,at:nowISO(),by:CUR.name});
-    logAct('payment.add','#'+o.no,'دفعة '+money(v));
-    persist();toast('تم تسجيل '+money(v),'ok');render();
+    var doPay=function(){
+      o.payments.push({id:uid('p'),amount:v,at:nowISO(),by:CUR.name});
+      var extra=syncOver(o);
+      logAct('payment.add','#'+o.no,'دفعة '+money(v)+(extra>0?(' · زيادة '+money(extra)+' اتحولت رصيد'):''));
+      persist();toast(extra>0?('تم تسجيل '+money(v)+' — '+money(extra)+' زيادة اتحولت رصيد للعميل'):('تم تسجيل '+money(v)),'ok');render();
+    };
+    if(v>rem+0.001){
+      var ex=r2(v-rem);
+      return askConfirm({icon:'💵',title:'المبلغ أكبر من المتبقي',ok:'أيوه سجّل',
+        body:'المتبقي على الطلب '+money(rem)+' والمبلغ '+money(v)+'. الزيادة '+money(ex)+' هتتحول رصيد للعميل يقدر يستخدمه في طلبات جاية، ومش هتتحسب إيراد.'})
+        .then(function(yes){ if(yes) doPay() });
+    }
+    doPay();
   },
   delPayment:function(id,el){
     if(!isMgr()) return denyMgr();
@@ -2648,6 +2710,7 @@ var ACT={
           bc.balanceLog.push({at:nowISO(),amount:r2(num(pay.amount)),by:CUR.name,note:'رجوع رصيد — إلغاء دفعة طلب #'+o.no,reversal:true});
         }
       }
+      syncOver(o);
       logAct('payment.delete','#'+o.no,'حذف دفعة '+money(pay.amount));
       persist();toast('تم حذف الدفعة','ok');render();
     });
@@ -2656,6 +2719,7 @@ var ACT={
     var o=findOrder(id); if(!o) return;
     var due=orderDue(o); if(due<=0) return toast('الطلب مدفوع بالكامل','ok');
     o.payments.push({id:uid('p'),amount:due,at:nowISO(),by:CUR.name});
+    syncOver(o);
     logAct('payment.add','#'+o.no,'تحصيل الباقي '+money(due));
     persist();toast('تم تحصيل '+money(due),'ok');render();
   },
@@ -2667,6 +2731,9 @@ var ACT={
     .then(function(yes){
       if(!yes) return;
       var rc=findCustomer(o.customerId), back=0;
+      if(rc){ (rc.balanceLog||[]).forEach(function(b){
+        if(b.overOrder===o.id){ b.over=false; b.overOrder=''; b.note='رصيد من دفعة زيادة — طلب #'+o.no+' (الطلب اتحذف)' }
+      }) }
       (o.payments||[]).forEach(function(p){ if(!payIsCash(p)) back=r2(back+num(p.amount)) });
       if(rc&&back>0){
         rc.balance=r2(num(rc.balance)+back);
@@ -2766,6 +2833,7 @@ var ACT={
     lines.push('"منها من رصيد العملاء","","","","","","'+rr.revBal+'","","","","",""');
     lines.push('"كاش داخل في الفترة (شامل شحن الرصيد)","","","","","","'+rr.cash+'","","","","",""');
     lines.push('"شحن رصيد العملاء (مش إيراد)","","","","","","'+rr.balIn+'","","","","",""');
+    lines.push('"دفعات زيادة اتحولت لرصيد","","","","","","'+rr.overIn+'","","","","",""');
     lines.push('"رصيد عملاء غير مستخدم (التزام)","","","","","","'+rr.liability+'","","","","",""');
     lines.push('"مشتريات","","","","","","","","","","'+rr.buys+'",""');
     lines.push('"مصاريف تشغيل","","","","","","","","","","'+rr.exps+'",""');
