@@ -803,7 +803,15 @@ ironing:{l:'كي',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
 var NEXT_LBL={received:'ابدأ الغسيل',washing:'خلص الغسيل (يبقى كي)',ironing:'جاهز للتسليم',ready:'اتسلّم'};
 var ST_SHORT={received:'مستلم',washing:'غسيل',ironing:'كي',ready:'جاهز',delivered:'اتسلّم'};
-function orderTotal(o){return r2((o.items||[]).reduce(function(s,i){return s+r2(num(i.qty)*num(i.price))},0)+num(o.deliveryFee))}
+function orderGross(o){return r2((o.items||[]).reduce(function(s,i){return s+r2(num(i.qty)*num(i.price))},0)+num(o.deliveryFee))}
+function orderDisc(o){
+  var g=orderGross(o), v=num(o&&o.discVal);
+  if(!(v>0)) return 0;
+  var d=(o.discMode==='pct')?r2(g*v/100):r2(v);
+  if(d<0) d=0;
+  return Math.min(d,g);
+}
+function orderTotal(o){return r2(Math.max(0,orderGross(o)-orderDisc(o)))}
 function orderPaid(o){return r2((o.payments||[]).reduce(function(s,p){return s+num(p.amount)},0))}
 function orderQty(o){return r2((o.items||[]).reduce(function(s,i){return s+num(i.qty)},0))}
 function orderDue(o){return r2(Math.max(0,orderTotal(o)-orderPaid(o)))}
@@ -917,12 +925,13 @@ function periodStats(f,t){
   months.forEach(function(m){emps.forEach(function(u){salFull=r2(salFull+salForMonth(u,m))})});
   var salDaily=dailySalaries(f,t), sal=r2(salFull+salDaily);
   var expTotal=r2(buys+exps+sal);
+  var discSum=r2(os.reduce(function(s2,o){return s2+orderDisc(o)},0));
   var dueAll=r2(DB.orders.reduce(function(s2,o){return s2+orderDue(o)},0));
   var qty=r2(os.reduce(function(s2,o){return s2+orderQty(o)},0));
   var fullMonth=(f.slice(0,7)===t.slice(0,7)&&f.slice(8,10)==='01'&&t===monthEndOf(f));
   return {orders:os,count:os.length,qty:qty,total:total,paidOn:paidOn,dueOn:dueOn,cash:cash,cashPay:cashPay,balIn:balIn,overIn:overIn(f,t),
     rev:rev,revCash:revCash,revBal:revBal,liability:balLiability(),
-    buys:buys,exps:exps,sal:sal,salFull:salFull,salMonths:months.length,salDaily:salDaily,
+    buys:buys,exps:exps,sal:sal,salFull:salFull,salMonths:months.length,salDaily:salDaily,disc:discSum,
     expTotal:expTotal,net:r2(rev-expTotal),netPre:r2(rev-(buys+exps+salDaily)),
     partial:!fullMonth,dueAll:dueAll};
 }
@@ -1355,11 +1364,12 @@ function makeForm(order){
     return {id:order.id,customerId:order.customerId,customerName:order.customerName,customerPhone:order.customerPhone,
       customerAddress:cu.address||'',isNew:false,items:order.items.map(function(i){return Object.assign({},i)}),
       receivedAt:order.receivedAt,dueAt:order.dueAt,notes:order.notes||'',paidInit:0,
-      fulfillment:order.fulfillment||'pickup',deliveryFee:num(order.deliveryFee)};
+      fulfillment:order.fulfillment||'pickup',deliveryFee:num(order.deliveryFee),
+      discMode:order.discMode||'',discVal:num(order.discVal)};
   }
   return {id:null,customerId:'',customerName:'',customerPhone:'',customerAddress:'',isNew:!DB.customers.length,
     items:[blankItem()],receivedAt:today(),dueAt:addDays(today(),2),notes:'',paidInit:0,
-    fulfillment:'pickup',deliveryFee:0};
+    fulfillment:'pickup',deliveryFee:0,discMode:'',discVal:0};
 }
 function itemRowHTML(it,idx){
   var opts=DB.services.map(function(s){
@@ -1389,8 +1399,19 @@ function formFee(){
   if(!FORM||FORM.fulfillment!=='delivery') return 0;
   return r2(num(($('#fFee')||{}).value));
 }
-function formTotal(){
+function formGross(){
   return r2(FORM.items.reduce(function(s,i){return s+r2(num(i.qty)*num(i.price))},0)+formFee());
+}
+function discLimit(){ var v=num((DB.settings||{}).discLimitPct); return (v>0?v:10) }
+function formDisc(){
+  var m=($('#fDiscMode')||{}).value||'', v=num(($('#fDiscVal')||{}).value);
+  if(!m||!(v>0)) return 0;
+  var g=formGross();
+  var d=(m==='pct')?r2(g*v/100):r2(v);
+  return Math.min(Math.max(0,d),g);
+}
+function formTotal(){
+  return r2(Math.max(0,formGross()-formDisc()));
 }
 function updateRowUnits(){
   $$('#items .itemrow').forEach(function(r){
@@ -1402,6 +1423,7 @@ function updateRowUnits(){
 }
 function updateTotal(){
   var t=$('#ftotal'); if(t) t.textContent=money(formTotal());
+  var dl=$('#fdisc'); if(dl){var dd=formDisc();dl.textContent=dd>0?('خصم '+money(dd)+' — الإجمالي قبل الخصم '+money(formGross())):''}
   var net=$('#fnet'); if(!net) return;
   var total=formTotal(), parts=[];
   var cust=FORM&&FORM.customerId?findCustomer(FORM.customerId):null;
@@ -1430,6 +1452,14 @@ function formHTML(isEdit){
   '</div>'+
   '<div class="card"><div class="card-h"><h3>🧺 الخدمات</h3><button class="btn xs ghost" type="button" data-act="addItem">+ ضيف خدمة</button></div>'+
     '<div id="items"></div>'+
+    ('<div class="field" style="margin-top:10px"><label>خصم (اختياري)</label>'+
+      '<div class="grid2" style="margin-top:4px">'+
+      '<div><select id="fDiscMode">'+
+        '<option value="" '+(FORM.discMode?'':'selected')+'>مفيش خصم</option>'+
+        '<option value="amt" '+(FORM.discMode==='amt'?'selected':'')+'>مبلغ ثابت (ج.م)</option>'+
+        '<option value="pct" '+(FORM.discMode==='pct'?'selected':'')+'>نسبة %</option></select></div>'+
+      '<div><input id="fDiscVal" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" value="'+(num(FORM.discVal)>0?num(FORM.discVal):'')+'"></div></div>'+
+      '<div class="tiny muted" style="margin-top:5px">لو سيبتها فاضية مفيش خصم. الخصم بيتخصم من الإجمالي وبيظهر في الفاتورة والتقرير، ومش مصروف ولا إيراد سالب.</div></div>')+
     '<div class="totalbar"><div><div>الإجمالي</div><div class="tiny" id="fnet" style="font-weight:600;opacity:.85"></div></div>'+
     '<span class="tv" id="ftotal">0</span></div></div>'+
   '<div class="card"><div class="card-h"><h3>🚚 التسليم</h3></div>'+
@@ -1486,6 +1516,8 @@ function bindForm(){
   if(fee) fee.addEventListener('input',function(){FORM.deliveryFee=num(fee.value);updateTotal()});
   var ub=$('#fUseBal'); if(ub) ub.addEventListener('change',updateTotal);
   var pd=$('#fPaid'); if(pd) pd.addEventListener('input',updateTotal);
+  var dm=$('#fDiscMode'); if(dm) dm.addEventListener('change',updateTotal);
+  var dv=$('#fDiscVal'); if(dv) dv.addEventListener('input',updateTotal);
   if(FORM.customerId){
     var cc=findCustomer(FORM.customerId), box2=$('#useBalBox'), av2=$('#balAvail');
     if(cc&&box2&&av2&&num(cc.balance)>0&&isMgr()){box2.classList.remove('hidden');av2.textContent=money(cc.balance)}
@@ -1528,7 +1560,23 @@ function saveOrder(){
   var notes=($('#fNotes').value||'').trim();
   if(due<rec) return toast('تاريخ التسليم قبل تاريخ الاستلام','bad');
   var fee=FORM.fulfillment==='delivery'?r2(num(($('#fFee')||{}).value)):0;
-  var grossTotal=r2(items.reduce(function(s2,i){return s2+r2(num(i.qty)*num(i.price))},0)+fee);
+  var grossPre=r2(items.reduce(function(s2,i){return s2+r2(num(i.qty)*num(i.price))},0)+fee);
+  var discMode=((($('#fDiscMode')||{}).value)||'');
+  var discVal=r2(num(($('#fDiscVal')||{}).value));
+  if(!(discVal>0)||!discMode){discMode='';discVal=0}
+  var discNow=0;
+  if(discVal>0){ discNow=(discMode==='pct')?r2(grossPre*discVal/100):r2(discVal); if(discNow>grossPre) discNow=grossPre; if(discNow<0) discNow=0 }
+  var grossTotal=r2(grossPre-discNow);
+  var discPct=r2(grossPre>0?(discNow/grossPre*100):0);
+  var discLimitNow=discLimit();
+  var discNeedsPass=(!isMgr()&&discNow>0&&discPct>discLimitNow+0.001);
+  if(discNeedsPass&&!FORM._discOk){
+    return needMgrPass({title:'خصم '+fmtQty(discPct)+'% محتاج اعتماد',
+      body:'الحد المسموح للموظف '+fmtQty(discLimitNow)+'% من إجمالي الطلب. الخصم ده '+money(discNow)+' ('+fmtQty(discPct)+'%) — محتاج كلمة سر صاحب المحل عشان يتعتمد.',
+      ok:'اعتماد الخصم'}).then(function(okp){ if(!okp) return; FORM._discOk=true; saveOrder(); });
+  }
+  var discApproved=!!(discNeedsPass&&FORM._discOk);
+  FORM._discOk=false;
   var paidInit=num(($('#fPaid')||{}).value);
   var useBalBox=$('#fUseBal');
   var useBalWanted=!!(useBalBox&&useBalBox.checked)&&num(cust.balance)>0&&isMgr();
@@ -1540,6 +1588,10 @@ function saveOrder(){
     var o=findOrder(FORM.id);
     o.customerId=cust.id;o.customerName=cust.name;o.customerPhone=cust.phone;o.items=items;
     o.receivedAt=rec;o.dueAt=due;o.notes=notes;o.fulfillment=FORM.fulfillment;o.deliveryFee=fee;
+    o.discMode=discMode; o.discVal=discVal;
+    o.discBy=CUR.name; o.discApproved=discApproved;
+    if(discNow>0) logAct('order.discount','#'+o.no,'خصم '+money(discNow)+' ('+fmtQty(discPct)+'%) — '+CUR.name+(discApproved?' · اعتماد المدير':''));
+    if(discApproved) logAct('order.discount.approve','#'+o.no,'اعتماد خصم '+money(discNow)+' ('+fmtQty(discPct)+'%) — '+CUR.name);
     var oExtra=syncOver(o);
     logAct('order.edit','#'+o.no,'العميل: '+cust.name+' · الإجمالي: '+money(orderTotal(o))+(oExtra>0?(' · زيادة '+money(oExtra)+' اتحولت رصيد'):''));
     persist();toast('تم تعديل الطلب','ok');go('order/'+o.id);render();return;
@@ -1547,7 +1599,9 @@ function saveOrder(){
   var useBal=useBalWanted;
   var ord={id:uid('o'),no:nextNo(),customerId:cust.id,customerName:cust.name,customerPhone:cust.phone,
     items:items,notes:notes,status:'received',receivedAt:rec,dueAt:due,createdAt:nowISO(),createdBy:CUR.name,payments:[],
-    fulfillment:FORM.fulfillment,deliveryFee:fee};
+    fulfillment:FORM.fulfillment,deliveryFee:fee,discMode:discMode,discVal:discVal,discBy:CUR.name,discApproved:discApproved};
+  if(discNow>0) logAct('order.discount','#'+ord.no,'خصم '+money(discNow)+' ('+fmtQty(discPct)+'%) — '+CUR.name+(discApproved?' · اعتماد المدير':''));
+  if(discApproved) logAct('order.discount.approve','#'+ord.no,'اعتماد خصم '+money(discNow)+' ('+fmtQty(discPct)+'%) — '+CUR.name);
   if(paidInit>0) ord.payments.push({id:uid('p'),amount:paidInit,at:nowISO(),by:CUR.name});
   DB.orders.push(ord);
   if(useBal){
@@ -1750,7 +1804,7 @@ VIEWS.statement=function(id){
   var rows=os.map(function(o){
     var st=ST[o.status]||ST.received;
     return '<tr><td class="nw"><b>#'+esc(o.no)+'</b></td><td class="nw">'+fmtDate(o.receivedAt)+'</td>'+
-      '<td>'+esc(svcLabel(o))+'</td><td class="nw">'+money(orderTotal(o))+'</td>'+
+      '<td>'+esc(svcLabel(o))+(orderDisc(o)>0?' <span class="tiny muted">(خصم '+money(orderDisc(o))+')</span>':'')+'</td><td class="nw">'+money(orderTotal(o))+'</td>'+
       '<td class="nw">'+money(orderPaid(o))+'</td>'+
       '<td class="nw"'+(orderDue(o)>0?' style="color:var(--red);font-weight:700"':'')+'>'+money(orderDue(o))+'</td>'+
       '<td class="nw"><span class="badge '+st.c+'">'+st.l+'</span></td></tr>'}).join('');
@@ -1986,6 +2040,7 @@ function reportHTML(){
     '<div class="stat-line" style="border-top:1px solid var(--line);margin-top:2px;padding-top:7px"><span>كاش داخل في الفترة (شامل شحن الرصيد)</span><b>'+money(r.cash)+'</b></div>'+
     '<div class="stat-line"><span>شحن رصيد العملاء (مش إيراد)</span><b>'+money(r.balIn)+'</b></div>'+
     '<div class="stat-line"><span>دفعات زيادة اتحولت لرصيد</span><b>'+money(r.overIn)+'</b></div>'+
+    '<div class="stat-line"><span>خصومات على الطلبات</span><b style="color:var(--red)">'+money(-r.disc)+'</b></div>'+
     '<div class="stat-line"><span>رصيد عملاء غير مستخدم حاليًا (التزام)</span><b style="color:var(--amber)">'+money(r.liability)+'</b></div>'+
     '<div class="stat-line"><span>مشتريات (مسحوق وصابون...)</span><b style="color:var(--red)">'+money(-r.buys)+'</b></div>'+
     '<div class="stat-line"><span>مصاريف التشغيل (كهرباء ومياه وإيجار)</span><b style="color:var(--red)">'+money(-r.exps)+'</b></div>'+
@@ -2115,7 +2170,9 @@ VIEWS.invoice=function(id){
     '<thead><tr><th>الخدمة</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead>'+
     '<tbody>'+rows+'</tbody></table>'+
     '<div class="inv-tot">'+
+      (orderDisc(o)>0?'<div class="stat-line"><span>خدمات</span><b>'+money(r2(orderGross(o)-num(o.deliveryFee)))+'</b></div>':'')+
       (num(o.deliveryFee)>0?'<div class="stat-line"><span>توصيل للبيت</span><b>'+money(o.deliveryFee)+'</b></div>':'')+
+      (orderDisc(o)>0?'<div class="stat-line"><span>خصم'+(o.discMode==='pct'?(' ('+fmtQty(o.discVal)+'%)'):'')+'</span><b style="color:var(--red)">−'+money(orderDisc(o))+'</b></div>':'')+
       '<div class="stat-line"><span>الإجمالي</span><b>'+money(total)+'</b></div>'+
       '<div class="stat-line"><span>المدفوع</span><b style="color:var(--green)">'+money(paid)+'</b></div>'+
       '<div class="stat-line"><span>المتبقي</span><b style="color:'+(due>0?'var(--red)':'var(--green)')+'">'+money(due)+'</b></div>'+
@@ -2134,6 +2191,8 @@ VIEWS.settings=function(){
     '<div class="grid2"><div class="field"><label>التليفون</label><input id="stPhone" dir="ltr" value="'+esc(st.shopPhone||'')+'"></div>'+
     '<div class="field"><label>العنوان</label><input id="stAddr" value="'+esc(st.shopAddress||'')+'"></div></div>'+
     '<div class="field"><label>سطر آخر الفاتورة</label><input id="stFoot" value="'+esc(st.footer||'شكراً لتعاملكم معنا')+'"></div>'+
+    '<div class="field"><label>حد خصم الموظف (%)</label><input id="stDiscLim" type="number" min="0" max="100" step="1" inputmode="numeric" value="'+fmtQty(discLimit())+'"></div>'+
+    '<div class="tiny muted" style="margin-top:-4px;margin-bottom:10px">الموظف يقدر يخصم لحد النسبة دي من غير باسورد. أي خصم أكبر محتاج كلمة سر صاحب المحل. المدير مش متقيد بالحد.</div>'+
     '<button class="btn primary block" type="button" id="stSave">حفظ البيانات</button></div>';
 };
 AFTER.settings=function(){
@@ -2141,7 +2200,8 @@ AFTER.settings=function(){
   $('#stSave').addEventListener('click',function(){
     needMgrPass({title:'تعديل بيانات المحل',body:'تعديل بيانات المحل محتاج كلمة سر صاحب المحل.',ok:'حفظ'}).then(function(okp){ if(!okp) return;
     DB.settings={shopName:($('#stName').value||'مغسلة أنوش').trim(),shopPhone:($('#stPhone').value||'').trim(),
-      shopAddress:($('#stAddr').value||'').trim(),footer:($('#stFoot').value||'').trim()};
+      shopAddress:($('#stAddr').value||'').trim(),footer:($('#stFoot').value||'').trim(),
+      discLimitPct:Math.max(0,Math.min(100,num(($('#stDiscLim')||{}).value)||0))};
     logAct('settings.edit','بيانات المحل',DB.settings.shopName);
     persist();toast('تم حفظ بيانات المحل','ok');go('dashboard');render();
     });
@@ -2373,6 +2433,22 @@ function auditChecks(){
   })});
   rows.push({k:'رصيد عملاء غير مستخدم = الشحن − المخصوم + مرتجع الرصيد + دفعات الزيادة',exp:r2(topAll-usedAll+revAll+overAll),got:balLiability(),
     note:'شحن '+money(topAll)+' − مخصوم '+money(usedAll)+(revAll?(' + مرتجع رصيد '+money(revAll)):'')+(overAll?(' + دفعات زيادة '+money(overAll)):'')});
+  var grossAll=0, discAll=0;
+  DB.orders.forEach(function(o){ grossAll=r2(grossAll+orderGross(o)); discAll=r2(discAll+orderDisc(o)) });
+  rows.push({k:'إجمالي كل طلب = خدمات + توصيل − خصم',exp:r2(grossAll-discAll),got:r2(DB.orders.reduce(function(a,o){return r2(a+orderTotal(o))},0)),
+    note:'خدمات وتوصيل '+money(grossAll)+' − خصم '+money(discAll)});
+  var dl=discLimit(), overDisc=[];
+  DB.orders.forEach(function(o){
+    var g=orderGross(o), d=orderDisc(o);
+    if(d<=0||!g) return;
+    var pct=r2(d/g*100);
+    if(pct<=dl+0.001) return;
+    var by=(o.discBy||o.createdBy||'');
+    var isMgrName=DB.users.some(function(u){return u.role==='manager'&&u.name===by});
+    if(!isMgrName&&!o.discApproved) overDisc.push('#'+o.no);
+  });
+  rows.push({k:'مفيش خصم من موظف أكبر من الحد من غير اعتماد المدير',exp:0,got:overDisc.length,
+    note:'حد الموظف '+fmtQty(dl)+'% — '+(overDisc.length?('مخالفات: '+overDisc.join(' · ')):'مفيش خصومات من غير اعتماد')});
   var revCap=0, overViol=[];
   DB.orders.forEach(function(o){ var tt=orderTotal(o), pp=orderPaid(o); revCap=r2(revCap+Math.min(pp,tt)); if(pp>tt+0.009) overViol.push('#'+o.no) });
   var revAllTime=orderPayIn('0000-01-01','9999-12-31');
@@ -2839,6 +2915,7 @@ var ACT={
     lines.push('"كاش داخل في الفترة (شامل شحن الرصيد)","","","","","","'+rr.cash+'","","","","",""');
     lines.push('"شحن رصيد العملاء (مش إيراد)","","","","","","'+rr.balIn+'","","","","",""');
     lines.push('"دفعات زيادة اتحولت لرصيد","","","","","","'+rr.overIn+'","","","","",""');
+    lines.push('"خصومات على الطلبات","","","","","","'+rr.disc+'","","","","",""');
     lines.push('"رصيد عملاء غير مستخدم (التزام)","","","","","","'+rr.liability+'","","","","",""');
     lines.push('"مشتريات","","","","","","","","","","'+rr.buys+'",""');
     lines.push('"مصاريف تشغيل","","","","","","","","","","'+rr.exps+'",""');
