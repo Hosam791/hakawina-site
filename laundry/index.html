@@ -15,7 +15,7 @@
 --red:#fb7d7d;--red-soft:rgba(251,125,125,.15);--r:16px;
 --sh:0 10px 28px rgba(0,0,0,.34);--mint:var(--mint);--gold:#ffd166}
 html.light{--bg:#eef3f8;--card:#ffffff;--card2:#f6f9fc;--text:#0f2030;--muted:#4e6275;--line:#d5dfe9;
---brand:#0d9488;--brand-d:#0b7f74;--brand-soft:rgba(13,148,136,.12);
+--brand:#0d9488;--brand-d:#0a6f66;--brand-soft:rgba(13,148,136,.12);
 --blue:#0b6fa4;--blue-soft:rgba(11,111,164,.10);--amber:#8a5606;--amber-soft:rgba(245,181,68,.24);
 --green:#0b7f4f;--green-soft:rgba(11,127,79,.12);--slate:#4e6275;--slate-soft:rgba(78,98,117,.10);
 --red:#c62828;--red-soft:rgba(198,40,40,.09);--mint:#0b7f74;--gold:#8a5606;
@@ -301,6 +301,11 @@ html.light /* forms */
 .field>label{color:#3f5266}
 html.light input,html.light select,html.light textarea{background:#fff}
 html.light .chip{color:#394c60}
+html.light .chip.on{color:#fff;background:var(--brand-d);border-color:var(--brand-d)}
+html.light .seg button.on{color:#fff;background:var(--brand-d)}
+html.light .step.on{color:#fff;background:var(--brand-d)}
+html.light .step.on .sn{color:#fff;background:rgba(255,255,255,.24)}
+html.light .tiny.muted{color:#41566a}
 html.light /* badges */
 .st-ironing{background:rgba(109,79,216,.10);color:#5b3fc4;border-color:rgba(109,79,216,.30)}
 html.light .pill{color:var(--brand-d);border-color:rgba(13,148,136,.28)}
@@ -318,6 +323,9 @@ html.light .login-card .demo-box b{color:#7ff0e0}
 html.light .login-card .demo-box code{background:#0b1421;border-color:#1f2c42;color:#9fe9df}
 html.light .login-card .login-foot{color:#8ea3bb}
 html.light .login-card .err{background:rgba(251,125,125,.15);color:#fb7d7d}
+html.light .pill{color:#0a6b62}
+html.light .tiny{color:#41566a}
+html.light .k-s{color:#41566a}
 html.light .login-card .field>label{color:#b9c9db}
 html.light .login-card .demo-box{background:rgba(255,255,255,.03);border-color:#1f2c42}
 html.light .login-card .btn.ghost{background:rgba(255,255,255,.04);color:#e9eff7;border-color:#1f2c42}
@@ -445,6 +453,7 @@ input,select,textarea{min-height:44px;font-size:15px}
         </div>
         <div class="spacer"></div>
         <span class="userchip" id="whoami2"></span>
+        <button class="iconbtn" id="themeBtn" data-act="toggleTheme" type="button" title="الوضع الغامق / الفاتح" aria-label="الوضع الغامق أو الفاتح">🌙</button>
         <button class="iconbtn" data-act="logout" type="button">خروج</button>
       </div>
       <div class="alertbar hidden" id="alertBar"></div>
@@ -1130,6 +1139,7 @@ function render(){
   lv.classList.add('hidden');av.classList.remove('hidden');
   $('#whoami').textContent=whoLine();
   var w2=$('#whoami2'); if(w2) w2.textContent=whoLine();
+  var tb=$('#themeBtn'); if(tb) tb.textContent=(themeVal()==='dark')?'☀️':'🌙';
   syncBadge();
   var bt=$('.brand-txt'); if(bt) bt.textContent=(DB.settings&&DB.settings.shopName)||'مغسلة أنوش';
   var ls2=$('#loginShop'); if(ls2) ls2.textContent=(DB.settings&&DB.settings.shopName)||'مغسلة أنوش';
@@ -2576,6 +2586,12 @@ var ACT={
     DB.settings=DB.settings||{};
     DB.settings.theme=(v==='dark')?'dark':'light';
     persist(); applyTheme(); setLogos(); render();
+  },
+  toggleTheme:function(){
+    DB.settings=DB.settings||{};
+    DB.settings.theme=(themeVal()==='dark')?'light':'dark';
+    persist(); applyTheme(); setLogos(); render();
+    toast(themeVal()==='dark'?'الوضع الغامق':'الوضع الفاتح','ok');
   },
   logout:function(){
     askConfirm({icon:'👋',title:'تسجيل الخروج؟',body:'هترجع لشاشة الدخول، والبيانات محفوظة زي ما هي.',ok:'خروج'})
