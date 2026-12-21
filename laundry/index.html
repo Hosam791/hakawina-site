@@ -546,7 +546,8 @@ function nowDate(){return new Date(nowMs())}
 function nowISO(){return nowDate().toISOString()}
 function timeNote(){
   if(!TIME.hasOffset) return 'الوقت من الجهاز — النت مش متاح';
-  if(!TIME.online) return 'النت قاطع — الوقت من آخر مزامنة'+(TIME.syncedAt?' ('+fmtDT(TIME.syncedAt)+')':'');
+  var age=TIME.syncedAt?(Date.now()-Date.parse(TIME.syncedAt)):1e12;
+  if(age>3600000) return 'الوقت من آخر مزامنة'+(TIME.syncedAt?' ('+fmtDT(TIME.syncedAt)+')':'')+' — النت مش متاح';
   return '';
 }
 function applyTimeOffset(ms){
@@ -557,28 +558,52 @@ function applyTimeOffset(ms){
   return true;
 }
 var SYNC_BUSY=false, SYNC_TRIES=0;
-function fetchNetTime(){
-  var u='https://timeapi.io/api/Time/current/zone?timeZone=Etc%2FUTC&cb='+Date.now();
-  return fetch(u,{cache:'no-store'}).then(function(r){
-    if(!r.ok) throw new Error('http '+r.status);
-    return r.json();
-  }).then(function(j){
-    var ms=Date.UTC(+j.year,+j.month-1,+j.day,+j.hour,+j.minute,+j.seconds,+(j.milliSeconds||0));
-    if(!ms||isNaN(ms)) throw new Error('bad payload');
-    return ms;
+function parseTimePayload(j){
+  if(!j) return 0;
+  if(j.unixtime) return +j.unixtime*1000;
+  if(j.unixtimeMs) return +j.unixtimeMs;
+  if(j.datetimeEpoch) return +j.datetimeEpoch*1000;
+  if(j.year&&j.month&&j.day) return Date.UTC(+j.year,+j.month-1,+j.day,+j.hour||0,+j.minute||0,+j.seconds||0,+(j.milliSeconds||0));
+  return 0;
+}
+function fetchOne(u){
+  return new Promise(function(resolve,reject){
+    var done=false;
+    var to=setTimeout(function(){ if(!done){done=true; reject(new Error('timeout'))} },7000);
+    fetch(u,{cache:'no-store'}).then(function(r){
+      if(!r.ok) throw new Error('http '+r.status);
+      return r.json();
+    }).then(function(j){
+      if(done) return; done=true; clearTimeout(to);
+      var ms=parseTimePayload(j);
+      if(!ms||isNaN(ms)) return reject(new Error('bad payload'));
+      resolve(ms);
+    }).catch(function(e){ if(!done){done=true; clearTimeout(to); reject(e)} });
   });
+}
+function fetchNetTime(){
+  var t=Date.now();
+  var list=['https://timeapi.io/api/Time/current/zone?timeZone=Etc%2FUTC&cb='+t,
+            'https://www.timeapi.io/api/Time/current/zone?timeZone=Etc%2FUTC&cb='+t,
+            'https://worldtimeapi.org/api/timezone/Etc/UTC?cb='+t];
+  var i=0;
+  function next(){
+    if(i>=list.length) return Promise.reject(new Error('all sources failed'));
+    var u=list[i++];
+    return fetchOne(u).catch(next);
+  }
+  return next();
 }
 function syncClock(){
   if(SYNC_BUSY) return; SYNC_BUSY=true;
-  var guard=new Promise(function(_,rej){setTimeout(function(){rej(new Error('timeout'))},12000)});
-  Promise.race([fetchNetTime(),guard]).then(function(ms){
-    SYNC_BUSY=false; SYNC_TRIES=0;
+  fetchNetTime().then(function(ms){
+    SYNC_BUSY=false; SYNC_TRIES=0; TIME.online=true;
     var ok2=applyTimeOffset(ms);
     afterTimeSync(ok2);
   }).catch(function(){
-    SYNC_BUSY=false; SYNC_TRIES++;
-    if(SYNC_TRIES<3){ setTimeout(syncClock,1500*SYNC_TRIES); return }
-    SYNC_TRIES=0; TIME.online=false; afterTimeSync(false);
+    SYNC_BUSY=false; SYNC_TRIES++; TIME.online=false;
+    renderTimeBar();
+    if(SYNC_TRIES<4) setTimeout(syncClock,20000*SYNC_TRIES);
   });
 }
 function afterTimeSync(changed){
@@ -719,12 +744,13 @@ function cleanName(v){
   n=n.replace(/\s*[\u00B7\u2022\-\u2013]\s*(\u0645\u0648\u0638\u0641|\u0645\u062F\u064A\u0631|\u0627\u0644\u0645\u062F\u064A\u0631)\s*$/,'').trim();
   return n;
 }
+function mgrDisplay(n){return isPlaceholderName(n)?MGR_NAME:cleanName(n)}
 function logWho(l){
   var u=(l&&l.byId)?(DB.users||[]).find(function(x){return x.id===l.byId}):null;
   var raw=cleanName((u&&u.name)||(l&&l.by)||'');
   var role=u?(u.role==='manager'?'\u0645\u062F\u064A\u0631':'\u0645\u0648\u0638\u0641'):'';
   if(!raw) return role||'\u2014';
-  if(isPlaceholderName(raw)) return role||'\u0627\u0644\u0645\u062F\u064A\u0631';
+  if(isPlaceholderName(raw)) return role?MGR_NAME+' \u00B7 '+role:MGR_NAME;
   if(!role) return raw;
   return raw.indexOf(role)>-1?raw:raw+' \u00B7 '+role;
 }
@@ -858,7 +884,7 @@ function chart7(){
   var vals=days.map(function(d){
     var v=0;
     DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){if(payIsCash(p)&&dayOf(p.at)===d) v=r2(v+num(p.amount))})});
-    (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){if(num(b.amount)>0&&dayOf(b.at)===d) v=r2(v+num(b.amount))})});
+    (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){if(num(b.amount)>0&&!b.reversal&&dayOf(b.at)===d) v=r2(v+num(b.amount))})});
     return v});
   var max=Math.max.apply(null,vals.concat([1]));
   return '<div class="chart">'+days.map(function(d,i2){
@@ -1075,13 +1101,14 @@ function cashSub(cashPay,bal){
   if(num(bal)>0) return 'دفع كاش '+money(cashPay)+' · شحن رصيد '+money(bal);
   return 'دفع كاش';
 }
-function byName(v){v=(v||'').trim();return isPlaceholderName(v)?'المدير':v}
+function byName(v){v=cleanName(v);return isPlaceholderName(v)?MGR_NAME:v}
+var MGR_NAME='يوسف';
 function isPlaceholderName(n){n=(n||'').trim();return !n||n==='صاحب المغسلة'||n==='المدير'||n==='مدير المغسلة'}
-function greetName(){var n=((CUR&&CUR.name)||'').trim();
-  if(isPlaceholderName(n)) return isMgr()?'أهلاً يا مدير':'أهلاً';
+function greetName(){var n=cleanName((CUR&&CUR.name)||'');
+  if(isPlaceholderName(n)) return isMgr()?('أهلاً يا مدير '+MGR_NAME):'أهلاً';
   return 'أهلاً يا '+(isMgr()?('مدير '+n):n)}
 function whoLine(){var n=cleanName((CUR&&CUR.name)||''),role=(CUR&&CUR.role==='manager')?'المدير':'موظف';
-  if(isPlaceholderName(n)) return role;
+  if(isPlaceholderName(n)) return (CUR&&CUR.role==='manager')?MGR_NAME+' · '+role:role;
   var w=(CUR&&CUR.role==='manager')?'مدير':'موظف';
   return n.indexOf(w)>-1?n:n+' · '+role}
 function empDashboard(){
@@ -1394,6 +1421,13 @@ AFTER.new=bindForm; AFTER.edit=bindForm;
 
 function saveOrder(){
   syncItems();
+  if(FORM.id){
+    var o0=findOrder(FORM.id);
+    if(o0&&!FORM._pwOk&&(o0.status==='delivered'||(o0.payments||[]).length>0)){
+      return needMgrPass({title:'تعديل طلب #'+o0.no,body:'الطلب ده اتسلّم أو عليه دفعات مسجلة — التعديل محتاج كلمة سر صاحب المحل.',ok:'تعديل'})
+        .then(function(okp){ if(!okp) return; FORM._pwOk=true; saveOrder(); });
+    }
+  }
   var items=FORM.items.filter(function(i){return num(i.qty)>0});
   if(!items.length) return toast('ضيف خدمة وكمية الأول','bad');
   if(items.some(function(i){return num(i.price)<=0})) return toast('اكتب سعر كل خدمة','bad');
@@ -1440,9 +1474,9 @@ function saveOrder(){
   if(paidInit>0) ord.payments.push({id:uid('p'),amount:paidInit,at:nowISO(),by:CUR.name});
   DB.orders.push(ord);
   if(useBal){
-    var use=r2(Math.min(num(cust.balance),orderTotal(ord)));
+    var use=r2(Math.min(num(cust.balance),Math.max(0,r2(orderTotal(ord)-orderPaid(ord)))));
     if(use>0){
-      ord.payments.push({id:uid('p'),amount:use,at:nowISO(),by:'رصيد العميل'});
+      ord.payments.push({id:uid('p'),amount:use,at:nowISO(),by:'رصيد العميل',src:'balance'});
       cust.balance=num(cust.balance)-use;
       cust.balanceLog=cust.balanceLog||[];cust.balanceLog.push({at:nowISO(),amount:-use,by:CUR.name,note:'طلب #'+ord.no});
       logAct('balance.use',cust.name,'خصم '+money(use)+' من الرصيد لطلب #'+ord.no);
@@ -2138,7 +2172,7 @@ VIEWS.salaries=function(){
   '<div style="margin-bottom:10px">'+monthPickerHTML('s',SMONTH,'الرواتب والحضور لشهر')+'</div>'+
   '<div class="card"><div class="stat-line"><span>عدد الموظفين</span><b>'+emps.length+'</b></div>'+
     '<div class="stat-line"><span>رواتب شهرية (المرتب الثابت)</span><b style="color:var(--mint)">'+money(total)+'</b></div>'+
-    '<div class="stat-line"><span>رواتب يومية مدفوعة الشهر ده ('+dayRows.length+' يوم)</span><b style="color:var(--gold)">'+money(dayTotal)+'</b></div>'+
+    '<div class="stat-line"><span>رواتب يومية مدفوعة الشهر ده ('+monthDays(dayRows)+' يوم)</span><b style="color:var(--gold)">'+money(dayTotal)+'</b></div>'+
     '<div class="stat-line" style="border-top:1px solid var(--line);padding-top:8px"><span><b>إجمالي الرواتب الشهر ده</b></span><b>'+money(r2(total+dayTotal))+'</b></div>'+
     '<div class="tiny muted" style="margin-top:6px">الاتنين بيتخصموا من صافي ربح الشهر في الداشبورد والتقرير. تسجيل دفعة «شهري» بيتحفظ في كشف الموظف ومش بيتحسب مرتين — المرتب الشهري محسوب من خانة المرتب الثابت.</div></div>'+
   (emps.length?emps.map(function(u){
@@ -2513,6 +2547,14 @@ var ACT={
       body:'هيتحذف الطلب نهائيًا ومعاه كل الدفعات المسجلة عليه. الخطوة دي مش بترجع.'})
     .then(function(yes){
       if(!yes) return;
+      var rc=findCustomer(o.customerId), back=0;
+      (o.payments||[]).forEach(function(p){ if(!payIsCash(p)) back=r2(back+num(p.amount)) });
+      if(rc&&back>0){
+        rc.balance=r2(num(rc.balance)+back);
+        rc.balanceLog=rc.balanceLog||[];
+        rc.balanceLog.push({at:nowISO(),amount:back,by:CUR.name,note:'رجوع رصيد — حذف طلب #'+o.no,reversal:true});
+        logAct('balance.add',rc.name,'رجوع '+money(back)+' من حذف طلب #'+o.no);
+      }
       DB.orders=DB.orders.filter(function(x){return x.id!==id});
       logAct('order.delete','#'+o.no,'العميل: '+o.customerName+' · الإجمالي: '+money(orderTotal(o)));
       persist();toast('تم حذف الطلب','ok');go('orders');render();
@@ -2633,9 +2675,14 @@ var ACT={
 };
 
 /* ---------- الجراج ---------- */
-var GEDIT=null, GFILTER='all', GQ='';
+var GEDIT=null, GEDIT_PWOK=false, GFILTER='all', GQ='';
 function garageArr(){DB.garage=DB.garage||[];return DB.garage}
-function garagePrices(){var g=(DB.settings&&DB.settings.garage)||{};return {daily:num(g.dailyPrice),monthly:num(g.monthlyPrice)}}
+function garagePrices(){
+  var g=(DB.settings&&DB.settings.garage)||{};
+  var d=(g.dailyPrice===undefined||g.dailyPrice===null||g.dailyPrice==='')?50:num(g.dailyPrice);
+  var mo=(g.monthlyPrice===undefined||g.monthlyPrice===null||g.monthlyPrice==='')?800:num(g.monthlyPrice);
+  return {daily:d,monthly:mo};
+}
 function garagePriceFor(kind){var p=garagePrices();return kind==='monthly'?p.monthly:p.daily}
 function garagePaid(g){return r2((g.payments||[]).reduce(function(s,p){return s+num(p.amount)},0))}
 function garageDue(g){return r2(Math.max(0,num(g.amount)-garagePaid(g)))}
@@ -2693,8 +2740,7 @@ function garageFormHTML(){
       '<div class="field"><label>ملاحظات</label><input id="gNotes" placeholder="مثال: مفتاح مع الأمن" value="'+(edit?esc(edit.notes||''):'')+'"></div>'+
       '</div>'
       :'<div class="card" style="box-shadow:none;background:var(--brand-soft);border-color:var(--line);padding:10px 12px;margin-bottom:10px">'+
-        '<div class="tiny muted">السعر بيتحدد من إعدادات الجراج: '+
-        '<b style="color:var(--brand-d)">'+money(garagePrices().daily)+' / يوم</b> · <b style="color:var(--brand-d)">'+money(garagePrices().monthly)+' / شهر</b></div></div>')+
+        '<div class="tiny muted">السعر بيتحدد من إعدادات الجراج، والمدير هو اللي بيسجل الدفع.</div></div>')+
     '<div class="form-actions"><button class="btn primary" type="button" data-act="saveGarage">'+(edit?'حفظ التعديل':'حفظ العربية')+'</button>'+
     (edit?'<button class="btn ghost" type="button" data-act="cancelGarage">إلغاء</button>':'')+'</div></div>';
 }
@@ -2751,6 +2797,7 @@ AFTER.garage=function(){
   [k,s,e,mo].forEach(function(el){if(el){el.addEventListener('change',sync);el.addEventListener('input',sync)}});
 };
 VIEWS.greceipt=function(id){
+  if(!isMgr()) return denied();
   var g=garageArr().find(function(x){return x.id===id});
   if(!g) return '<div class="empty">العربية مش موجودة</div>';
   var st=DB.settings||{}, sst=garageStatus(g);
@@ -2770,10 +2817,10 @@ VIEWS.greceipt=function(id){
     '<div class="inv-foot">'+esc(st.shopName||'مغسلة أنوش')+' · جراج</div></div>';
 };
 ACT.gFilter=function(v){GFILTER=(v==='on'||v==='soon'||v==='done')?v:'all';render()};
-ACT.cancelGarage=function(){GEDIT=null;render()};
+ACT.cancelGarage=function(){GEDIT=null;GEDIT_PWOK=false;render()};
 ACT.editGarage=function(id){
   if(!isMgr()) return denyMgr();
-  GEDIT=id; render(); window.scrollTo(0,0);
+  GEDIT=id; GEDIT_PWOK=false; render(); window.scrollTo(0,0);
 };
 ACT.saveGarage=function(){
   var m=isMgr();
@@ -2796,7 +2843,7 @@ ACT.saveGarage=function(){
   }else{
     var months=Math.max(1,Math.min(24,num((($('#gMonths')||{}).value)||1)));
     amount=garagePriceFor(kind);
-    paid=amount;
+    paid=m?amount:0;
     end=kind==='monthly'?addMonthsYMD(start,months):addDays(start,1);
     if(amount<=0) return toast('السعر مش متحدد — كلّم صاحب المحل','bad');
   }
@@ -2805,6 +2852,10 @@ ACT.saveGarage=function(){
     var g=garageArr().find(function(x){return x.id===GEDIT});
     if(!g) { GEDIT=null; return render() }
     var oldAmt=num(g.amount), oldPaid=garagePaid(g);
+    if(!GEDIT_PWOK&&paid!==oldPaid){
+      return needMgrPass({title:'تعديل المدفوع',body:'تغيير المدفوع للعربية '+g.plate+' محتاج كلمة سر صاحب المحل.',ok:'حفظ'})
+        .then(function(okp){ if(!okp) return; GEDIT_PWOK=true; ACT.saveGarage(); });
+    }
     g.owner=owner.trim(); g.plate=plate.trim(); g.model=model.trim(); g.kind=kind;
     g.start=start; g.end=end; g.notes=notes;
     if(m){ g.amount=amount;
@@ -2816,7 +2867,7 @@ ACT.saveGarage=function(){
       }
     }
     logAct('garage.edit',g.plate,'المبلغ: '+money(g.amount)+' · المدفوع: '+money(garagePaid(g)));
-    GEDIT=null; persist(); toast('تم حفظ التعديل','ok'); render(); return;
+    GEDIT=null; GEDIT_PWOK=false; persist(); toast('تم حفظ التعديل','ok'); render(); return;
   }
   var rec={id:uid('g'),owner:owner.trim(),plate:plate.trim(),model:model.trim(),kind:kind,start:start,end:end,
     amount:amount,paid:paid,notes:notes,by:(CUR&&CUR.name)||'',at:nowISO(),payments:[]};
