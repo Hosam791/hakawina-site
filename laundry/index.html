@@ -1083,7 +1083,7 @@ function navGroups(){
   var m=isMgr();
   var g=[{t:'لوحة الإدارة',items:[['dashboard','الرئيسية','🏠'],['orders','الطلبات','📋'],['new','طلب جديد','➕'],
     ['board','المراحل','📊'],['customers','العملاء','👥'],['garage','الجراج','🚗']]}];
-  if(m) g.push({t:'الأقسام',items:[['purchases','المشتريات والمصاريف','🧾'],['salaries','الرواتب','💰'],
+  if(m) g.push({t:'الأقسام',items:[['purchases','الخامات والمصاريف','🧾'],['salaries','الرواتب','💰'],
     ['report','التقارير','📈'],['services','الخدمات','🧺']]});
   var sys=[];
   if(m){sys.push(['audit','تدقيق','🔍'],['logs','السجل','📜'],['staff','الموظفين','👤'],['settings','بيانات المحل','🏪'])}
@@ -1101,6 +1101,7 @@ function navOn(k){
 }
 function route(){var h=(location.hash||'').replace(/^#\/?/,'');var a=h.split('/');return {p:a[0]||'dashboard',id:a[1]||''}}
 function go(h){location.hash='#/'+h}
+window.addEventListener('hashchange',function(){ USR_EDIT=null; USR_EDIT_FRESH=false });
 function renderNav(){
   var tb=$('#tabbar');
   if(tb) tb.innerHTML=tabsFor().map(function(n){
@@ -1294,7 +1295,7 @@ VIEWS.dashboard=function(){
     '<a class="small" href="#/report" style="color:var(--mint);font-weight:700">التقرير ›</a></div>'+
     '<div class="stat-line"><span>الإيراد الفعلي (دفعات الطلبات)</span><b style="color:var(--green)">'+money(ps.rev)+'</b></div>'+
     '<div class="stat-line"><span>كاش داخل (شامل شحن الرصيد)</span><b>'+money(ps.cash)+'</b></div>'+
-    '<div class="stat-line"><span>مشتريات (مسحوق وصابون...)</span><b style="color:var(--red)">'+money(-ps.buys)+'</b></div>'+
+    '<div class="stat-line"><span>خامات (اللي المدير بيضيفها)</span><b style="color:var(--red)">'+money(-ps.buys)+'</b></div>'+
     '<div class="stat-line"><span>مصاريف التشغيل (كهرباء ومياه وإيجار)</span><b style="color:var(--red)">'+money(-ps.exps)+'</b></div>'+
     '<div class="stat-line"><span>'+salLabel(ps.salMonths,ps.salFull)+'</span><b style="color:var(--red)">'+money(-ps.salFull)+'</b></div>'+
     (ps.salDaily>0?'<div class="stat-line"><span>رواتب يومية ('+monthDays(payrollIn(m+'-01',t,'daily'))+' يوم)</span><b style="color:var(--red)">'+money(-ps.salDaily)+'</b></div>':'')+
@@ -1635,21 +1636,44 @@ function waLink(phone){
   if(p.charAt(0)==='0') p='20'+p.slice(1);
   return 'https://wa.me/'+p;
 }
-function waReadyLink(o){
+function moneyTxt(v){return fmtNum(v)+' ج.م'}
+function waStatusLine(o){
+  var s=o.status;
+  if(s==='delivered') return 'تم تسليم الطلب — شكراً لتعاملكم ✅';
+  if(s==='ready') return 'تم الانتهاء من الغسيل — طلبك جاهز للاستلام ✅';
+  if(s==='ironing') return 'تم الانتهاء من الغسيل — جاري الكي';
+  if(s==='washing') return 'طلبك تحت الغسيل';
+  return 'استلمنا طلبك — هيبدأ الغسيل في أقرب وقت';
+}
+function waMsgLines(o){
   var st=DB.settings||{}, shop=st.shopName||'مغسلة أنوش';
-  var total=orderTotal(o), paid=orderPaid(o), due=Math.max(0,total-paid);
-  var lines=['أهلاً '+o.customerName+'،','طلبك رقم #'+o.no+' من '+shop+' جاهز للاستلام ✅',''];
-  lines.push('تفاصيل الفاتورة:');
+  var total=orderTotal(o), paid=orderPaid(o), due=r2(Math.max(0,total-paid));
+  var fee=num(o.deliveryFee), disc=orderDisc(o), svc=r2(orderGross(o)-fee);
+  var lines=['أهلاً بك في '+shop,''];
+  lines.push('فاتورة طلب #'+o.no+(o.customerName?(' — '+o.customerName):''));
   (o.items||[]).forEach(function(i){
-    lines.push('• '+i.serviceName+' — '+num(i.qty)+' '+String(i.unit||'')+' × '+money(i.price)+' = '+money(num(i.qty)*num(i.price)));
+    lines.push('• '+i.serviceName+' — '+fmtQty(i.qty)+' '+String(i.unit||'')+' × '+moneyTxt(i.price)+' = '+moneyTxt(num(i.qty)*num(i.price)));
   });
   lines.push('');
-  lines.push('الإجمالي: '+money(total));
-  if(due>0) lines.push('المدفوع: '+money(paid)+' — المتبقي: '+money(due));
-  else lines.push('مدفوع بالكامل ✅');
-  lines.push('ميعاد التسليم: '+fmtDate(o.dueAt));
+  if(disc>0){
+    lines.push('خدمات: '+moneyTxt(svc));
+    if(fee>0) lines.push('توصيل: '+moneyTxt(fee));
+    lines.push('خصم: −'+moneyTxt(disc));
+  }else if(fee>0){
+    lines.push('خدمات: '+moneyTxt(svc)+' + توصيل: '+moneyTxt(fee));
+  }
+  lines.push('الإجمالي: '+moneyTxt(total));
+  lines.push('المدفوع: '+moneyTxt(paid));
+  lines.push(due>0?('المتبقي: '+moneyTxt(due)):'مدفوع بالكامل ✅');
   lines.push('');
-  lines.push('شكراً لتعاملكم معنا — '+shop);
+  lines.push(waStatusLine(o));
+  lines.push('التسليم: '+fmtDate(o.dueAt));
+  lines.push('');
+  lines.push('شكراً لتعاملكم — '+shop);
+  return lines;
+}
+function waReadyLink(o){
+  var lines=waMsgLines(o);
   var p=String(o.customerPhone||'').replace(/[^0-9]/g,'');
   if(p.charAt(0)==='0') p='20'+p.slice(1);
   return 'https://wa.me/'+p+'?text='+encodeURIComponent(lines.join('\n'));
@@ -1916,7 +1940,7 @@ AFTER.services=function(){
 };
 
 /* ---------- staff ---------- */
-var USR_EDIT=null;
+var USR_EDIT=null, USR_EDIT_FRESH=false;
 function payFormHTML(u){
   var d=today();
   return '<div class="paybox no-print">'+
@@ -1945,15 +1969,20 @@ function staffListHTML(){
 }
 VIEWS.staff=function(){
   if(!isMgr()) return denied();
+  /* التعديل بيفضل شغال على نفس الشاشة — أي تنقل لشاشة تانية بيرجّع الفورم لإضافة جديدة */
+  var eu=USR_EDIT?DB.users.find(function(x){return x.id===USR_EDIT}):null;
+  if(!eu) USR_EDIT=null;
   return '<div class="row" style="margin-bottom:12px"><h2 style="font-size:18px;font-weight:800">الموظفين</h2></div>'+
-  '<div class="card"><div class="card-h"><h3 id="usrTitle">إضافة موظف جديد</h3></div>'+
-    '<div class="field"><label>الاسم *</label><input id="uName" placeholder="اسم الموظف"></div>'+
-    '<div class="grid2"><div class="field"><label>اسم المستخدم *</label><input id="uUser" dir="ltr" placeholder="ahmed"></div>'+
-    '<div class="field"><label id="uPassLbl">كلمة السر *</label><input id="uPass" type="password" dir="ltr" autocomplete="new-password" placeholder="••••"></div></div>'+
+  '<div class="card"><div class="card-h"><h3 id="usrTitle">'+(eu?('تعديل: '+esc(eu.name)):'إضافة موظف جديد')+'</h3></div>'+
+    '<div class="field"><label>الاسم *</label><input id="uName" placeholder="اسم الموظف" value="'+(eu?esc(eu.name):'')+'"></div>'+
+    '<div class="grid2"><div class="field"><label>اسم المستخدم *</label><input id="uUser" dir="ltr" placeholder="ahmed" value="'+(eu?esc(eu.username):'')+'"></div>'+
+    '<div class="field"><label id="uPassLbl">'+(eu?'كلمة سر جديدة (اختياري)':'كلمة السر *')+'</label><input id="uPass" type="password" dir="ltr" autocomplete="new-password" placeholder="••••"></div></div>'+
     '<div class="tiny muted" style="margin-top:-4px">كلمات السر محفوظة مشفّرة ومش بتظهر تاني.</div>'+
-    '<div class="field"><label>الصلاحية</label><select id="uRole"><option value="employee">موظف</option><option value="manager">مدير (كل الصلاحيات)</option></select></div>'+
-    '<div class="btn-row"><button class="btn primary" type="button" id="uSave">حفظ</button>'+
-    '<button class="btn ghost hidden" type="button" id="uCancel">إلغاء التعديل</button></div></div>'+
+    '<div class="field"><label>الصلاحية</label><select id="uRole">'+
+      '<option value="employee" '+(eu&&eu.role==='employee'?'selected':'')+'>موظف</option>'+
+      '<option value="manager" '+(eu&&eu.role==='manager'?'selected':'')+'>مدير (كل الصلاحيات)</option></select></div>'+
+    '<div class="btn-row"><button class="btn primary" type="button" id="uSave">'+(eu?'حفظ التعديل':'إضافة الموظف')+'</button>'+
+    '<button class="btn ghost '+(eu?'':'hidden')+'" type="button" id="uCancel">إلغاء التعديل</button></div></div>'+
   '<div class="sec-title">الحسابات</div><div id="usrList">'+staffListHTML()+'</div>';
 };
 AFTER.staff=function(){
@@ -1978,7 +2007,7 @@ AFTER.staff=function(){
     persist();render();
     });
   });
-  $('#uCancel').addEventListener('click',function(){USR_EDIT=null;render()});
+  $('#uCancel').addEventListener('click',function(){USR_EDIT=null;USR_EDIT_FRESH=false;render()});
 };
 
 /* ---------- report ---------- */
@@ -2052,7 +2081,7 @@ function reportHTML(){
     '<div class="stat-line"><span>دفعات زيادة اتحولت لرصيد</span><b>'+money(r.overIn)+'</b></div>'+
     '<div class="stat-line"><span>خصومات على الطلبات</span><b style="color:var(--red)">'+money(-r.disc)+'</b></div>'+
     '<div class="stat-line"><span>رصيد عملاء غير مستخدم حاليًا (التزام)</span><b style="color:var(--amber)">'+money(r.liability)+'</b></div>'+
-    '<div class="stat-line"><span>مشتريات (مسحوق وصابون...)</span><b style="color:var(--red)">'+money(-r.buys)+'</b></div>'+
+    '<div class="stat-line"><span>خامات (اللي المدير بيضيفها)</span><b style="color:var(--red)">'+money(-r.buys)+'</b></div>'+
     '<div class="stat-line"><span>مصاريف التشغيل (كهرباء ومياه وإيجار)</span><b style="color:var(--red)">'+money(-r.exps)+'</b></div>'+
     (r.partial?'':'<div class="stat-line"><span>'+salLabel(r.salMonths,r.salFull)+'</span><b style="color:var(--red)">'+money(-r.salFull)+'</b></div>')+
     '<div class="stat-line"><span>رواتب يومية ('+monthDays(payrollIn(RPT.from,RPT.to,'daily'))+' يوم)</span><b style="color:var(--red)">'+money(-r.salDaily)+'</b></div>'+
@@ -2122,6 +2151,7 @@ VIEWS.board=function(){
         '<div class="bm">تسليم '+fmtDate(o.dueAt)+(isLate(o)?' <span class="badge st-late">متأخر</span>':'')+'</div>'+
         (due>0?'<div class="bm" style="color:var(--red)">المتبقي '+money(due)+'</div>':'')+
         (o.status!=='delivered'?'<button class="btn xs primary" type="button" style="margin-top:6px;width:100%" data-act="nextStatus" data-id="'+o.id+'">'+(NEXT_LBL[o.status]||'التالي')+'</button>':'')+
+        (o.customerPhone?'<a class="btn xs green" href="'+waReadyLink(o)+'" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="margin-top:6px;width:100%">📲 واتساب الفاتورة</a>':'')+
         '</div>'}).join(''):'<div class="tiny muted" style="padding:10px 4px">مفيش طلبات</div>')+
       '</div>'}).join('')+'</div>';
 };
@@ -2221,13 +2251,30 @@ AFTER.settings=function(){
 /* ---------- purchases + expenses ---------- */
 var PCAT='buy', PMONTH='';
 function byDateDesc(a,b){return String(b.date)<String(a.date)?-1:1}
-function quickNames(){return PCAT==='exp'?['كهرباء','مياه','إيجار','صيانة']:['مسحوق','صابون','منعم','معطر']}
+function quickNames(){
+  var seen={},out=[];
+  (DB.purchases||[]).filter(function(p){return (p.cat||'buy')===PCAT}).sort(byDateDesc).forEach(function(p){
+    var n=String(p.name||'').trim();
+    if(n&&!seen[n]){seen[n]=1;out.push(n)}
+  });
+  return out.slice(0,6);
+}
 function quickHTML(){return quickNames().map(function(n){
   return '<button type="button" class="chip" data-act="pname" data-id="'+n+'">'+n+'</button>'}).join('')}
+var EDITP='';
 function purchRow(p){
+  if(EDITP===p.id){
+    return '<div class="prow" style="display:block"><div class="field"><label>اسم البند</label><input id="eName" value="'+esc(p.name)+'"></div>'+
+      '<div class="grid2"><div class="field"><label>المبلغ (ج.م)</label><input id="ePrice" type="number" min="0" step="0.01" inputmode="decimal" value="'+num(p.price)+'"></div>'+
+      '<div class="field"><label>التاريخ</label><input id="eDate" type="text" inputmode="numeric" value="'+dmy(p.date)+'"></div></div>'+
+      '<div class="field"><label>ملاحظات</label><input id="eNote" value="'+esc(p.note||'')+'"></div>'+
+      '<div class="row"><button class="btn sm primary" type="button" data-act="savePurchaseEdit" data-id="'+p.id+'">حفظ التعديل</button>'+
+      '<button class="btn sm ghost" type="button" data-act="cancelPurchaseEdit" data-id="'+p.id+'">إلغاء</button></div></div>';
+  }
   return '<div class="prow"><div class="grow"><div style="font-weight:700">'+esc(p.name)+'</div>'+
     '<div class="tiny muted">'+fmtDate(p.date)+(p.note?' · '+esc(p.note):'')+(p.by?' · '+esc(p.by):'')+'</div></div>'+
     '<b>'+money(p.price)+'</b>'+
+    '<button class="btn xs ghost no-print" type="button" data-act="editPurchase" data-id="'+p.id+'">تعديل</button>'+
     '<button class="btn xs danger no-print" type="button" data-act="delPurchase" data-id="'+p.id+'">حذف</button></div>';
 }
 VIEWS.purchases=function(){
@@ -2237,20 +2284,20 @@ VIEWS.purchases=function(){
   var tb=purchasesSum(buys), te=purchasesSum(exps);
   var names={}; (DB.purchases||[]).forEach(function(p){names[p.name]=1});
   var dl=Object.keys(names).map(function(n){return '<option value="'+esc(n)+'">'}).join('');
-  return '<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">المشتريات والمصاريف</h2></div>'+
-  '<div style="margin-bottom:10px">'+monthPickerHTML('p',PMONTH,'المشتريات والمصاريف — شهر')+'</div>'+
+  return '<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">الخامات والمصاريف</h2></div>'+
+  '<div style="margin-bottom:10px">'+monthPickerHTML('p',PMONTH,'الخامات والمصاريف — شهر')+'</div>'+
   '<div class="card"><div class="card-h"><h3>تسجيل جديد</h3><span class="tiny muted">بيتخصم من أرباح الشهر</span></div>'+
     '<div class="seg" id="pseg">'+
-      '<button type="button" data-act="pcat" data-id="buy" class="'+(PCAT==='buy'?'on':'')+'">🧴 مشتريات</button>'+
+      '<button type="button" data-act="pcat" data-id="buy" class="'+(PCAT==='buy'?'on':'')+'">🧴 خامات</button>'+
       '<button type="button" data-act="pcat" data-id="exp" class="'+(PCAT==='exp'?'on':'')+'">🏪 مصاريف التشغيل</button></div>'+
-    '<div class="field"><label>اسم الحاجة *</label><input id="pName" list="pList" placeholder="'+(PCAT==='exp'?'كهرباء / مياه / إيجار':'مسحوق / صابون / منعم')+'">'+
+    '<div class="field"><label>اسم الحاجة *</label><input id="pName" list="pList" placeholder="'+(PCAT==='exp'?'كهرباء / مياه / إيجار':'اكتب اسم الخامة اللي انت عايزها')+'">'+
     '<datalist id="pList">'+dl+'</datalist></div>'+
     '<div class="chips" id="pquick">'+quickHTML()+'</div>'+
     '<div class="grid2"><div class="field"><label>المبلغ (ج.م)</label><input id="pPrice" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0"></div>'+
     '<div class="field"><label>التاريخ</label><input id="pDate" type="text" inputmode="numeric" placeholder="يوم/شهر/سنة" value="'+dmy(today())+'"></div></div>'+
     '<div class="field"><label>ملاحظات (اختياري)</label><input id="pNote" placeholder="مثال: فاتورة شهر ديسمبر"></div>'+
     '<button class="btn primary block" type="button" id="pSave">إضافة</button></div>'+
-  '<div class="card"><div class="card-h"><h3>🧴 المشتريات</h3><span class="pill">'+money(tb)+'</span></div>'+
+  '<div class="card"><div class="card-h"><h3>🧴 الخامات</h3><span class="pill">'+money(tb)+'</span></div>'+
     (buys.length?buys.map(purchRow).join(''):'<div class="empty" style="padding:16px"><span class="big">🧴</span>مفيش مشتريات مسجلة الشهر ده</div>')+'</div>'+
   '<div class="card"><div class="card-h"><h3>🏪 مصاريف التشغيل</h3><span class="pill">'+money(te)+'</span></div>'+
     '<div class="tiny muted" style="margin-bottom:6px">كهرباء، مياه، إيجار، وأي مصاريف ثابتة بتتسجل بنفس الطريقة.</div>'+
@@ -2329,10 +2376,18 @@ VIEWS.salaries=function(){
   (emps.length?emps.map(function(u){
     var att=attIn(u.id,SMONTH), present=att.filter(function(a){return a.status==='present'}).length;
     var todayDone=att.some(function(a){return a.date===today()});
+    var dueSal=r2(num(salForMonth(u,SMONTH)));
+    var paidMon=r2(payrollIn(mFrom,mTo,'monthly').filter(function(p){return p.userId===u.id}).reduce(function(a,p){return r2(a+num(p.amount))},0));
+    var paidDay=r2(payrollIn(mFrom,mTo,'daily').filter(function(p){return p.userId===u.id}).reduce(function(a,p){return r2(a+num(p.amount))},0));
+    var leftSal=r2(Math.max(0,dueSal-paidMon));
     return '<div class="card"><div class="card-h"><h3>'+esc(u.name)+'</h3><span class="pill">حضر '+present+' يوم</span></div>'+
       '<div class="row" style="align-items:flex-end"><div class="field" style="flex:1;margin:0"><label>الراتب الشهري</label>'+
       '<input id="sal-'+u.id+'" type="number" min="0" step="100" value="'+num(u.salary)+'"></div>'+
       '<button class="btn sm primary" type="button" data-act="saveSalary" data-id="'+u.id+'">حفظ</button></div>'+
+      '<div class="stat-line" style="margin-top:8px"><span>المستحق الشهر ده</span><b>'+money(dueSal)+'</b></div>'+
+      '<div class="stat-line"><span>اتقبض (شهري)</span><b style="color:var(--mint)">'+money(paidMon)+'</b></div>'+
+      (paidDay>0?'<div class="stat-line"><span>اتقبض (يومي)</span><b style="color:var(--gold)">'+money(paidDay)+'</b></div>':'')+
+      '<div class="stat-line"><span><b>المتبقي من الراتب</b></span><b style="color:'+(leftSal>0?'var(--amber)':'var(--mint)')+'">'+money(leftSal)+'</b></div>'+
       payFormHTML(u)+
       '<div class="btn-row" style="margin-top:10px">'+
       '<button class="btn sm '+(todayDone?'ghost':'green')+'" type="button" data-act="markAtt" data-id="'+u.id+'" data-st="present">✅ حضور النهاردة</button>'+
@@ -2341,6 +2396,16 @@ VIEWS.salaries=function(){
         return pr.length?'<div style="margin-top:10px">'+pr.sort(function(a,b){return a.date<b.date?1:-1}).slice(0,12).map(function(p){
           return '<div class="stat-line"><span>'+fmtDate(p.date)+' <span class="badge '+(p.type==='daily'?'st-ready':'st-washing')+'">'+(p.type==='daily'?'يومي':'شهري')+'</span> '+money(p.amount)+'</span>'+
           '<button class="btn xs danger no-print" type="button" data-act="delPay" data-id="'+p.id+'">حذف</button></div>'}).join('')+'</div>':'';})()+
+      (function(){
+        var days=[];for(var i=6;i>=0;i--){days.push(addDays(today(),-i))}
+        var grid=days.map(function(d){
+          var a=att.filter(function(x){return x.date===d})[0];
+          var ic=a?(a.status==='present'?'✅':'❌'):'—';
+          return '<div style="text-align:center;flex:1"><div class="tiny muted">'+d.slice(8,10)+'/'+d.slice(5,7)+'</div>'+
+            '<div style="font-size:16px">'+ic+'</div></div>';
+        }).join('');
+        return '<div class="tiny muted" style="margin-top:10px">حضور آخر ٧ أيام</div><div class="row" style="gap:2px;margin-top:2px">'+grid+'</div>';
+      })()+
       (att.length?'<div style="margin-top:10px">'+att.slice(0,10).map(function(a){
         return '<div class="stat-line"><span>'+fmtDate(a.date)+' <span class="badge '+(a.status==='present'?'st-ready':'st-late')+'">'+(a.status==='present'?'حاضر':'غايب')+'</span></span>'+
         '<button class="btn xs danger no-print" type="button" data-act="delAtt" data-id="'+a.id+'">حذف</button></div>'}).join('')+'</div>':'<div class="tiny muted" style="margin-top:8px">مفيش حضور مسجل الشهر ده</div>')+
@@ -2432,8 +2497,8 @@ function auditChecks(){
   DB.users.filter(function(u){return u.role!=='manager'&&u.active!==false}).forEach(function(u){sal=r2(sal+salForMonth(u,m))});
   sal=r2(sal+dailySalaries(m+'-01',t));
   var netExp=r2(revMonth-(buys+exps+sal));
-  rows.push({k:'صافي ربح الشهر = الإيراد الفعلي − المشتريات − المصاريف − المرتبات',exp:netExp,got:ps.net,
-    note:'الإيراد الفعلي '+money(revMonth)+' − مشتريات '+money(buys)+' − مصاريف '+money(exps)+' − مرتبات '+money(sal)});
+  rows.push({k:'صافي ربح الشهر = الإيراد الفعلي − الخامات − المصاريف − المرتبات',exp:netExp,got:ps.net,
+    note:'الإيراد الفعلي '+money(revMonth)+' − خامات '+money(buys)+' − مصاريف '+money(exps)+' − مرتبات '+money(sal)});
   var topAll=0, usedAll=0, revAll=0, overAll=0;
   (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){
     var v=num(b.amount);
@@ -2530,7 +2595,7 @@ VIEWS.more=function(){
     '<a class="stat-line" href="#/garage"><span>🚗 عربيات الجراج</span><b>›</b></a></div>'+
   (isMgr?'<div class="card"><div class="card-h"><h3>الإعدادات والتقارير</h3></div>'+
     '<a class="stat-line" href="#/services"><span>🧺 الخدمات</span><b>›</b></a>'+
-    '<a class="stat-line" href="#/purchases"><span>🧾 المشتريات والمصاريف</span><b>›</b></a>'+
+    '<a class="stat-line" href="#/purchases"><span>🧾 الخامات والمصاريف</span><b>›</b></a>'+
     '<a class="stat-line" href="#/salaries"><span>💰 الرواتب والحضور</span><b>›</b></a>'+
     '<a class="stat-line" href="#/report"><span>📊 التقارير</span><b>›</b></a>'+
     '<a class="stat-line" href="#/settings"><span>🏪 بيانات المحل والفاتورة</span><b>›</b></a>'+
@@ -2730,11 +2795,27 @@ var ACT={
     var n=$('#pName'); if(n) n.placeholder=PCAT==='exp'?'كهرباء / مياه / إيجار':'مسحوق / صابون / منعم';
   },
   pname:function(n){var el=$('#pName'); if(el){el.value=n; el.focus()}},
+  editPurchase:function(id){ if(!isMgr()) return denyMgr(); EDITP=id; render(); },
+  cancelPurchaseEdit:function(){ EDITP=''; render(); },
+  savePurchaseEdit:function(id){
+    if(!isMgr()) return denyMgr();
+    var p=(DB.purchases||[]).find(function(x){return x.id===id}); if(!p) return;
+    var name=((($('#eName')||{}).value)||'').trim();
+    if(!name) return toast('اكتب اسم البند','bad');
+    var price=num((($('#ePrice')||{}).value));
+    if(price<=0) return toast('اكتب المبلغ','bad');
+    var date=parseDMY(((($('#eDate')||{}).value)||'').trim(),'');
+    if(!date) return toast('التاريخ مش مظبوط — اكتبه يوم/شهر/سنة','bad');
+    var old=p.name+' '+money(p.price);
+    p.name=name; p.price=price; p.date=date; p.note=((($('#eNote')||{}).value)||'').trim(); p.editedAt=nowISO(); p.editedBy=CUR.name;
+    logAct('purchase.edit',name,'من '+old+' إلى '+money(price)+' · '+fmtDate(date)+' — '+CUR.name);
+    EDITP=''; persist(); toast('تم تعديل البند','ok'); render();
+  },
   delPurchase:function(id){
     if(!isMgr()) return denyMgr();
     var p=(DB.purchases||[]).find(function(x){return x.id===id}); if(!p) return;
     askConfirm({icon:'🗑️',title:'حذف '+p.name+'؟',danger:true,ok:'أيوه امسح',
-      body:'هيتحذف من سجل المشتريات والمصاريف، وصافي ربح الشهر هيتحسب من جديد.'})
+      body:'هيتحذف من سجل الخامات والمصاريف، وصافي ربح الشهر هيتحسب من جديد.'})
     .then(function(yes){
       if(!yes) return;
       DB.purchases=DB.purchases.filter(function(x){return x.id!==id});
@@ -2886,7 +2967,7 @@ var ACT={
   editUser:function(id){
     if(!isMgr()) return denyMgr();
     var u=DB.users.find(function(x){return x.id===id}); if(!u) return;
-    USR_EDIT=id; render();
+    USR_EDIT=id; USR_EDIT_FRESH=true; render();
     $('#uName').value=u.name; $('#uUser').value=u.username; $('#uPass').value=''; $('#uPass').placeholder='سيبها فاضية لو مش عايز تغيّرها';
     var pl=$('#uPassLbl'); if(pl) pl.textContent='كلمة سر جديدة (اختياري)'; $('#uRole').value=u.role;
     $('#usrTitle').textContent='تعديل: '+u.name; $('#uSave').textContent='حفظ التعديل';
@@ -2933,7 +3014,7 @@ var ACT={
     lines.push('"دفعات زيادة اتحولت لرصيد","","","","","","'+rr.overIn+'","","","","",""');
     lines.push('"خصومات على الطلبات","","","","","","'+rr.disc+'","","","","",""');
     lines.push('"رصيد عملاء غير مستخدم (التزام)","","","","","","'+rr.liability+'","","","","",""');
-    lines.push('"مشتريات","","","","","","","","","","'+rr.buys+'",""');
+    lines.push('"خامات","","","","","","","","","","'+rr.buys+'",""');
     lines.push('"مصاريف تشغيل","","","","","","","","","","'+rr.exps+'",""');
     lines.push('"رواتب","","","","","","","","","","'+rr.sal+'",""');
     lines.push('"صافي الربح","","","","","","","","","","'+rr.net+'",""');
