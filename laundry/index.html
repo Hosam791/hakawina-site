@@ -124,6 +124,13 @@ select{background-image:none}
 .form-actions{display:flex;gap:10px;margin-top:16px}.form-actions .btn{flex:1}
 .err{background:var(--red-soft);color:var(--red);border-radius:10px;padding:9px 12px;font-size:13px;font-weight:700;margin-bottom:10px}
 /* chips + badges */
+.gmenu{position:absolute;z-index:40;left:0;right:0;top:100%;margin-top:4px;max-height:230px;overflow:auto;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.gmenu button{display:block;width:100%;text-align:right;background:none;border:0;border-bottom:1px solid var(--line);
+  padding:10px 12px;font:inherit;font-size:13.5px;color:var(--text);cursor:pointer}
+.gmenu button:last-child{border-bottom:0}
+.gmenu button:hover,.gmenu button.on{background:var(--brand-soft);color:var(--brand-d);font-weight:700}
+.gmenu .gm-h{font-size:11.5px;color:var(--muted);padding:8px 12px 4px}
 .chips{display:flex;gap:7px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}
 .chips.wrapc{flex-wrap:wrap;overflow-x:visible}
 .chips::-webkit-scrollbar{display:none}
@@ -998,7 +1005,7 @@ function navGroups(){
   if(m) g.push({t:'الأقسام',items:[['purchases','المشتريات والمصاريف','🧾'],['salaries','الرواتب','💰'],
     ['report','التقارير','📈'],['services','الخدمات','🧺']]});
   var sys=[];
-  if(m){sys.push(['logs','السجل','📜'],['staff','الموظفين','👤'],['settings','بيانات المحل','🏪'])}
+  if(m){sys.push(['audit','تدقيق','🔍'],['logs','السجل','📜'],['staff','الموظفين','👤'],['settings','بيانات المحل','🏪'])}
   sys.push(['more','المزيد','⋯']);
   g.push({t:'النظام',items:sys});
   return g;
@@ -1008,7 +1015,7 @@ function navOn(k){
   if(k===r) return true;
   if(k==='orders'&&['order','edit','invoice','label'].indexOf(r)>-1) return true;
   if(k==='customers'&&['customer','customerform','statement'].indexOf(r)>-1) return true;
-  if(k==='more'&&['more','logs','staff','settings','services','report','purchases','salaries'].indexOf(r)>-1) return true;
+  if(k==='more'&&['more','audit','logs','staff','settings','services','report','purchases','salaries'].indexOf(r)>-1) return true;
   return false;
 }
 function route(){var h=(location.hash||'').replace(/^#\/?/,'');var a=h.split('/');return {p:a[0]||'dashboard',id:a[1]||''}}
@@ -2252,6 +2259,77 @@ AFTER.logs=function(){
   if(inp) inp.addEventListener('input',function(){LOGQ=inp.value;renderLogList()});
 };
 
+
+/* ---------- تدقيق الحسابات (مدير بس) ---------- */
+function auditChecks(){
+  var t=today(), m=t.slice(0,7), rows=[];
+  var payCash=0, payMonth=0, balToday=0, balMonth=0, cashPayMonth=0;
+  DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){
+    if(!payIsCash(p)) return;
+    var d=dayOf(p.at), v=num(p.amount);
+    if(d===t) payCash=r2(payCash+v);
+    if(d>=m+'-01'&&d<=t){ payMonth=r2(payMonth+v); cashPayMonth=r2(cashPayMonth+v) }
+  })});
+  (DB.customers||[]).forEach(function(c){(c.balanceLog||[]).forEach(function(b){
+    if(b.reversal||num(b.amount)<=0) return;
+    var d=dayOf(b.at), v=num(b.amount);
+    if(d===t) balToday=r2(balToday+v);
+    if(d>=m+'-01'&&d<=t) balMonth=r2(balMonth+v);
+  })});
+  var ds=dashStats();
+  rows.push({k:'محصّل النهاردة',exp:r2(payCash+balToday),got:ds.payToday,note:'دفع كاش '+money(payCash)+' + شحن رصيد '+money(balToday)});
+  rows.push({k:'محصّل الشهر',exp:r2(cashPayMonth+balMonth),got:ds.payMonth,note:'دفع كاش '+money(cashPayMonth)+' + شحن رصيد '+money(balMonth)});
+  var ps=periodStats(m+'-01',t);
+  var buys=0,exps=0;
+  (DB.purchases||[]).forEach(function(p){ if(p.date>=m+'-01'&&p.date<=t){ if(p.cat==='exp') exps=r2(exps+num(p.price)); else buys=r2(buys+num(p.price)) }});
+  var sal=0;
+  DB.users.filter(function(u){return u.role!=='manager'&&u.active!==false}).forEach(function(u){sal=r2(sal+salForMonth(u,m))});
+  sal=r2(sal+dailySalaries(m+'-01',t));
+  var netExp=r2(ps.cash-(buys+exps+sal));
+  rows.push({k:'صافي ربح الشهر',exp:netExp,got:ps.net,note:'المحصّل '+money(ps.cash)+' − مشتريات '+money(buys)+' − مصاريف '+money(exps)+' − مرتبات '+money(sal)});
+  var dueAll=0, totAll=0, paidAll=0;
+  DB.orders.forEach(function(o){ dueAll=r2(dueAll+orderDue(o)); totAll=r2(totAll+orderTotal(o)); paidAll=r2(paidAll+orderPaid(o)) });
+  rows.push({k:'مستحق على العملاء',exp:dueAll,got:ps.dueAll,note:'مجموع متبقي كل الطلبات'});
+  rows.push({k:'إجمالي الطلبات = المحصّل + المتبقي',exp:totAll,got:r2(paidAll+dueAll),note:'إجمالي '+money(totAll)+' = مدفوع '+money(paidAll)+' + متبقي '+money(dueAll)});
+  var balBad=[], balExp=0, balGot=0;
+  (DB.customers||[]).forEach(function(c){
+    var sum=0;(c.balanceLog||[]).forEach(function(b){sum=r2(sum+num(b.amount))});
+    balExp=r2(balExp+sum); balGot=r2(balGot+num(c.balance));
+    if(Math.abs(r2(sum)-num(c.balance))>0.009) balBad.push({n:c.name,exp:sum,got:num(c.balance)});
+  });
+  rows.push({k:'رصيد العملاء = الشحن − الخصومات + الرجوع',exp:balExp,got:balGot,bad:balBad,
+    note:balBad.length?('عملاء مختلفين: '+balBad.map(function(x){return x.n+' (المفروض '+money(x.exp)+' والموجود '+money(x.got)+')'}).join(' · ')):'كل الأرصدة مطابقة لسجلها'});
+  var gPay=0;
+  garageArr().forEach(function(g){(g.payments||[]).forEach(function(p){
+    var d=dayOf(p.at); if(d>=m+'-01'&&d<=t) gPay=r2(gPay+num(p.amount))})});
+  rows.push({k:'إيراد الجراج (الشهر)',exp:gPay,got:garageCashIn(m+'-01',t),note:'مجموع المدفوع على العربيات — منفصل عن المغسلة'});
+  var logBad=(DB.log||[]).filter(function(l){return !l.at||!/^\d{4}-\d{2}-\d{2}T/.test(l.at)||!l.by});
+  rows.push({k:'كل سطر في السجل فيه تاريخ وساعة واسم',exp:0,got:logBad.length,note:logBad.length?logBad.length+' سطر ناقص':'كل الحركات مسجلة بالاسم والوقت'});
+  return rows.map(function(r){
+    var ok=r.bad?r.bad.length===0:(Math.abs(num(r.exp)-num(r.got))<0.01);
+    return {k:r.k,ok:ok,exp:r.exp,got:r.got,note:r.note};
+  });
+}
+function auditHTML(){
+  var rows=auditChecks();
+  var bad=rows.filter(function(r){return !r.ok}).length;
+  return '<div class="card"><div class="card-h"><h3>'+(bad?('⚠️ فيه '+bad+' بند غلط'):'✅ الحسابات سليمة')+'</h3>'+
+    '<span class="pill">'+rows.length+' بند</span></div>'+
+    rows.map(function(r){
+      return '<div class="stat-line"><span>'+(r.ok?'✅ ':'❌ ')+esc(r.k)+
+        '<div class="tiny muted">'+esc(r.note||'')+(r.ok?'':' · المتوقع '+money(r.exp)+' والموجود '+money(r.got))+'</div></span>'+
+        '<b style="color:'+(r.ok?'var(--green)':'var(--red)')+'">'+(r.ok?'سليم':'فرق')+'</b></div>';
+    }).join('')+
+    '</div>';
+}
+VIEWS.audit=function(){
+  if(!isMgr()) return denied();
+  return '<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">تدقيق الحسابات</h2>'+
+    '<div class="grow"></div><button class="btn sm primary" type="button" data-act="runAudit">🔄 إعادة التدقيق</button></div>'+
+    '<div id="auditOut">'+auditHTML()+'</div>';
+};
+AFTER.audit=function(){};
+
 /* ---------- more ---------- */
 VIEWS.more=function(){
   var isMgr=CUR.role==='manager';
@@ -2272,6 +2350,7 @@ VIEWS.more=function(){
     '<a class="stat-line" href="#/salaries"><span>💰 الرواتب والحضور</span><b>›</b></a>'+
     '<a class="stat-line" href="#/report"><span>📊 التقارير</span><b>›</b></a>'+
     '<a class="stat-line" href="#/settings"><span>🏪 بيانات المحل والفاتورة</span><b>›</b></a>'+
+    '<a class="stat-line" href="#/audit"><span>🔍 تدقيق الحسابات</span><b>›</b></a>'+
     '<a class="stat-line" href="#/logs"><span>📜 سجل الحركات (مين عمل إيه)</span><b>›</b></a>'+
     '<a class="stat-line" href="#/staff"><span>👥 الموظفين</span><b>›</b></a>'+
   '</div>':'')+
@@ -2723,7 +2802,9 @@ function garageFormHTML(){
       '<div class="field"><label>اسم صاحب العربية *</label><input id="gOwner" value="'+(edit?esc(edit.owner):'')+'"></div>'+
       '<div class="field"><label>رقم العربية *</label><input id="gPlate" dir="ltr" placeholder="ABC 1234" value="'+(edit?esc(edit.plate):'')+'"></div>'+
     '</div>'+
-    '<div class="field"><label>الموديل (اختياري)</label><input id="gModel" placeholder="تويوتا كورولا" value="'+(edit?esc(edit.model||''):'')+'"></div>'+
+    '<div class="field" style="position:relative"><label>الموديل (اختياري)</label>'+
+      '<input id="gModel" placeholder="اختار من القايمة أو اكتب" autocomplete="off" value="'+(edit?esc(edit.model||''):'')+'">'+
+      '<div id="gModelMenu" class="gmenu hidden"></div></div>'+
     '<div class="grid2">'+
       '<div class="field"><label>نوع الاشتراك</label><select id="gKind">'+
         '<option value="monthly"'+(kind==='monthly'?' selected':'')+'>شهري</option>'+
@@ -2780,7 +2861,37 @@ VIEWS.garage=function(){
     '<div class="sec-title">العربيات ('+list.length+')'+(m&&soon?' · '+soon+' قربوا يخلصوا':'')+'</div>'+
     (list.length?list.map(garageCardHTML).join(''):'<div class="empty"><span class="big">🚗</span>مفيش عربيات في الجراج</div>');
 };
+var CAR_MODELS=['تويوتا كورولا','تويوتا ياريس','تويوتا هايلكس','هيونداي إلنترا','هيونداي أكسنت','هيونداي فيرنا','نيسان صني','نيسان قشقاي','شيفروليه أفيو','شيفروليه أوبترا','كيا سيراتو','كيا ريو','كيا سبورتاج','فيات 128','فيات بونتو','ميتسوبيشي لانسر','رينو لوجان','رينو سانديرو','سكودا أوكتافيا','سكودا فابيا','بيجو 301','بيجو 504','سوزوكي سويفت','سوزوكي ألتو','لادا 2107','شيري تيجو','BYD F3','MG 5','جيلي إمجراند','أوبل أستر','فولكس فاجن جولف','مرسيدس','بي إم دبليو','توك توك','ميكروباص','نصف نقل','نقل','موتوسيكل'];
+function renderModelMenu(q){
+  var host=$('#gModelMenu'); if(!host) return;
+  var term=String(q||'').trim().toLowerCase();
+  var list=CAR_MODELS.filter(function(m){return !term||m.toLowerCase().indexOf(term)>-1});
+  if(!list.length){
+    host.innerHTML='<div class="gm-h">مفيش نوع بالاسم ده — كمّل كتابة عادي وهيحفظ زي ما كتبت</div>';
+    host.classList.remove('hidden'); return;
+  }
+  host.innerHTML='<div class="gm-h">اختار نوع العربية</div>'+list.slice(0,10).map(function(m){
+    return '<button type="button" data-gm="'+esc(m)+'">'+esc(m)+'</button>'}).join('');
+  host.classList.remove('hidden');
+}
+function hideModelMenu(){var h=$('#gModelMenu'); if(h) h.classList.add('hidden')}
 AFTER.garage=function(){
+  var mi=$('#gModel'), mm=$('#gModelMenu');
+  if(mi&&mm){
+    mi.addEventListener('focus',function(){
+      var cur=String(mi.value||'').trim();
+      renderModelMenu(CAR_MODELS.indexOf(cur)>-1?'':cur);
+    });
+    mi.addEventListener('input',function(){renderModelMenu(mi.value)});
+    mm.addEventListener('mousedown',function(e){
+      var bt=e.target.closest('[data-gm]');
+      if(!bt) return;
+      e.preventDefault();
+      mi.value=bt.getAttribute('data-gm');
+      hideModelMenu();
+    });
+    mi.addEventListener('blur',function(){setTimeout(hideModelMenu,180)});
+  }
   var q=$('#gSearch');
   if(q) q.addEventListener('input',function(){GQ=q.value;var box=$('#app');
     var keep=document.activeElement===q; render();
@@ -2924,6 +3035,8 @@ ACT.saveGaragePrice=function(){
     persist(); toast('تم حفظ الأسعار','ok'); render();
   });
 };
+
+ACT.runAudit=function(){var h=$('#auditOut'); if(h){h.innerHTML=auditHTML(); toast('تم التدقيق','ok')}};
 
 /* ---------- boot ---------- */
 document.addEventListener('click',function(e){
