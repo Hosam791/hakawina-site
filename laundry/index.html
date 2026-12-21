@@ -442,6 +442,7 @@ input,select,textarea{min-height:44px;font-size:15px}
       </div>
       <div class="alertbar hidden" id="alertBar"></div>
       <div class="syncbar warn hidden" id="syncBadge"></div>
+      <div class="syncbar warn hidden" id="timeBar"></div>
       <div class="wrap" id="app"></div>
     </div>
   </div>
@@ -470,10 +471,10 @@ function fmtNum(v){var n=Math.abs(r2(v));var dec=(Math.round(n*100)%100===0)?0:2
   return n.toLocaleString('en-US',{minimumFractionDigits:dec,maximumFractionDigits:2})}
 function fmtQty(v){var n=r2(v);return (Math.round(Math.abs(n)*100)%100===0)?String(Math.round(n)):String(n)}
 function salFullLabel(m){m=num(m)||1;
-  if(m===1) return 'مرتب شهر كامل (مش محسوب على الفترة)';
-  if(m===2) return 'مرتبات شهرين (مش محسوبة على الفترة)';
-  if(m<=10) return 'مرتبات '+m+' شهور (مش محسوبة على الفترة)';
-  return 'مرتبات '+m+' شهر (مش محسوبة على الفترة)'}
+  if(m===1) return 'مرتب شهر كامل (مخصوم بالكامل، مش بنسبة من الفترة)';
+  if(m===2) return 'مرتبات شهرين (مخصومة بالكامل، مش بنسبة من الفترة)';
+  if(m<=10) return 'مرتبات '+m+' شهور (مخصومة بالكامل، مش بنسبة من الفترة)';
+  return 'مرتبات '+m+' شهر (مخصومة بالكامل، مش بنسبة من الفترة)'}
 function salLabel(m,v){m=num(m)||1;return m===1?('مرتب شهر واحد: '+money(v)):('مراتب '+m+' شهور: '+money(v))}
 function plOrders(n){n=num(n);if(n===1)return 'طلب واحد';if(n===2)return 'طلبين';if(n>=3&&n<=10)return n+' طلبات';return n+' طلب'}
 function plOrdersAdj(n){n=num(n);if(n===1)return 'طلب واحد متأخر';if(n===2)return 'طلبين متأخرين';if(n>=3&&n<=10)return n+' طلبات متأخرة';return n+' طلب متأخر'}
@@ -513,7 +514,7 @@ function hashPass(pw){try{return sha256(unescape(encodeURIComponent('anoush$'+St
 function pad(n){return String(n).padStart(2,'0')}
 function h12(d){var h=d.getHours(),m=pad(d.getMinutes());return (h%12||12)+':'+m+' '+(h<12?'ص':'م')}
 function localISO(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
-function today(){return localISO(new Date())}
+function today(){return localISO(nowDate())}
 function addDays(iso,n){var d=new Date(iso+'T12:00:00');d.setDate(d.getDate()+n);return localISO(d)}
 function fmtDate(iso){if(!iso)return '—';var p=String(iso).split('-');return p.length===3?p[2]+'/'+p[1]+'/'+p[0]:iso}
 function dmy(iso){if(!iso)return '';var p=String(iso).split('-');return p.length===3?p[2]+'/'+p[1]+'/'+p[0]:iso}
@@ -526,10 +527,71 @@ function parseDMY(v,fb){
   if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d) return fb||'';
   return y+'-'+pad(mo)+'-'+pad(d);
 }
-function fmtDT(iso){if(!iso)return '';var d=new Date(iso);if(isNaN(d))return '';return fmtDate(localISO(d))+' '+h12(d)}
-function monthStart(){var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-01'}
+function fmtDT(iso){if(!iso)return '';var d=new Date(iso);if(isNaN(d))return '';return fmtDate(localISO(d))+' \u00B7 '+h12(d)}
+function monthStart(){var d=nowDate();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-01'}
 function ymdInMonth(iso,m){return String(iso||'').slice(0,7)===m}
-function nowISO(){return new Date().toISOString()}
+/* ---------- الوقت: مصدر نت + offset مخزّن (ساعة الجهاز بتتجاهل بعد أول مزامنة) ---------- */
+var TKEY='laundry_time_offset';
+var TIME={offset:0,hasOffset:false,online:true,syncedAt:null};
+function loadTimeOffset(){
+  try{var v=JSON.parse(localStorage.getItem(TKEY)||'null');
+    if(v&&typeof v.offset==='number'&&isFinite(v.offset)){TIME.offset=v.offset;TIME.hasOffset=true;TIME.syncedAt=v.at||null}
+  }catch(e){}
+}
+function saveTimeOffset(){
+  try{localStorage.setItem(TKEY,JSON.stringify({offset:TIME.offset,at:TIME.syncedAt}))}catch(e){}
+}
+function nowMs(){return Date.now()+TIME.offset}
+function nowDate(){return new Date(nowMs())}
+function nowISO(){return nowDate().toISOString()}
+function timeNote(){
+  if(!TIME.hasOffset) return 'الوقت من الجهاز — النت مش متاح';
+  if(!TIME.online) return 'النت قاطع — الوقت من آخر مزامنة'+(TIME.syncedAt?' ('+fmtDT(TIME.syncedAt)+')':'');
+  return '';
+}
+function applyTimeOffset(ms){
+  var off=ms-Date.now();
+  if(!isFinite(off)||Math.abs(off)>1000*60*60*24*365*5) return false;
+  TIME.offset=off; TIME.hasOffset=true; TIME.online=true; TIME.syncedAt=nowISO();
+  saveTimeOffset();
+  return true;
+}
+var SYNC_BUSY=false, SYNC_TRIES=0;
+function fetchNetTime(){
+  var u='https://timeapi.io/api/Time/current/zone?timeZone=Etc%2FUTC&cb='+Date.now();
+  return fetch(u,{cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('http '+r.status);
+    return r.json();
+  }).then(function(j){
+    var ms=Date.UTC(+j.year,+j.month-1,+j.day,+j.hour,+j.minute,+j.seconds,+(j.milliSeconds||0));
+    if(!ms||isNaN(ms)) throw new Error('bad payload');
+    return ms;
+  });
+}
+function syncClock(){
+  if(SYNC_BUSY) return; SYNC_BUSY=true;
+  var guard=new Promise(function(_,rej){setTimeout(function(){rej(new Error('timeout'))},12000)});
+  Promise.race([fetchNetTime(),guard]).then(function(ms){
+    SYNC_BUSY=false; SYNC_TRIES=0;
+    var ok2=applyTimeOffset(ms);
+    afterTimeSync(ok2);
+  }).catch(function(){
+    SYNC_BUSY=false; SYNC_TRIES++;
+    if(SYNC_TRIES<3){ setTimeout(syncClock,1500*SYNC_TRIES); return }
+    SYNC_TRIES=0; TIME.online=false; afterTimeSync(false);
+  });
+}
+function afterTimeSync(changed){
+  renderTimeBar();
+  if(changed&&CUR&&!document.querySelector('input:focus,textarea:focus')) render();
+}
+function renderTimeBar(){
+  var el=$('#timeBar'); if(!el) return;
+  var t=timeNote();
+  if(!t){el.classList.add('hidden');el.textContent='';return}
+  el.textContent='⏱ '+t;
+  el.classList.remove('hidden');
+}
 function denied(){return '<div class="empty"><span class="big">🔒</span>مش مسموح لك تفتح الشاشة دي — كلّم صاحب المحل</div>'}
 function isMgr(){return !!(CUR&&CUR.role==='manager')}
 function denyMgr(){toast('مش مسموح لك تعمل ده — كلّم صاحب المحل','bad');return false}
@@ -612,7 +674,7 @@ function freshDB(){return{version:4,counter:1000,users:[
   {id:'s3',name:'غسيل موتوسيكلات',unit:'موتوسيكل',active:true},
   {id:'s4',name:'غسيل بطاطين',unit:'قطعة',active:true}],
   customers:[],orders:[],purchases:[],log:[],attendance:[],payroll:[],
-  settings:{shopName:'مغسلة أنوش',shopPhone:'',shopAddress:'',footer:'شكراً لتعاملكم معنا'}}}
+  settings:{shopName:'مغسلة أنوش',shopPhone:'',shopAddress:'',footer:'شكراً لتعاملكم معنا',garage:{dailyPrice:50,monthlyPrice:800}},garage:[]}}
 function persist(){
   if(DB){DB.meta=DB.meta||{};DB.meta.pending=true;DB.meta.lastLocal=nowISO()}
   try{localStorage.setItem(KEY,JSON.stringify(DB));MEM=false}catch(e){MEM=true}
@@ -651,6 +713,12 @@ function trySync(){
 }
 if(typeof window!=='undefined'){
   window.addEventListener('online',function(){trySync()});
+}
+function logWho(l){
+  var u=(l&&l.byId)?(DB.users||[]).find(function(x){return x.id===l.byId}):null;
+  var nm=byName((u&&u.name)||(l&&l.by)||'\u2014');
+  if(!u) return nm;
+  return nm+' \u00B7 '+(u.role==='manager'?'\u0645\u062F\u064A\u0631':'\u0645\u0648\u0638\u0641');
 }
 function logAct(action,target,details){
   DB.log=DB.log||[];
@@ -749,7 +817,8 @@ function periodStats(f,t){
   DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){
     if(!payIsCash(p)) return;
     var d=dayOf(p.at); if(d>=f&&d<=t) cash=r2(cash+num(p.amount))})});
-  cash=r2(cash+balanceIn(f,t));
+  var balIn=balanceIn(f,t), cashPay=cash;
+  cash=r2(cash+balIn);
   var buys=0,exps=0;
   (DB.purchases||[]).forEach(function(p){
     if(p.date>=f&&p.date<=t){ if(p.cat==='exp') exps=r2(exps+num(p.price)); else buys=r2(buys+num(p.price)) }});
@@ -762,18 +831,19 @@ function periodStats(f,t){
   var dueAll=r2(DB.orders.reduce(function(s2,o){return s2+orderDue(o)},0));
   var qty=r2(os.reduce(function(s2,o){return s2+orderQty(o)},0));
   var fullMonth=(f.slice(0,7)===t.slice(0,7)&&f.slice(8,10)==='01'&&t===monthEndOf(f));
-  return {orders:os,count:os.length,qty:qty,total:total,paidOn:paidOn,dueOn:dueOn,cash:cash,
+  return {orders:os,count:os.length,qty:qty,total:total,paidOn:paidOn,dueOn:dueOn,cash:cash,cashPay:cashPay,balIn:balIn,
     buys:buys,exps:exps,sal:sal,salFull:salFull,salMonths:months.length,salDaily:salDaily,
     expTotal:expTotal,net:r2(cash-expTotal),netPre:r2(cash-(buys+exps+salDaily)),
     partial:!fullMonth,dueAll:dueAll};
 }
-function cashBetween(f,t){
+function cashPayBetween(f,t){
   var v=0;
   DB.orders.forEach(function(o){(o.payments||[]).forEach(function(p){
     if(!payIsCash(p)) return;
     var d=dayOf(p.at); if(d>=f&&d<=t) v=r2(v+num(p.amount))})});
-  return r2(v+balanceIn(f,t));
+  return v;
 }
+function cashBetween(f,t){ return r2(cashPayBetween(f,t)+balanceIn(f,t)) }
 function chart7(){
   var t=today(),days=[],i;
   for(i=6;i>=0;i--) days.push(addDays(t,-i));
@@ -800,7 +870,7 @@ function recentOpsHTML(n){
     return '<div class="prow"><div class="grow"><div style="font-weight:700;font-size:13px">'+
       '<span class="badge '+(logColor(l.action)||'st-received')+'">'+esc(LOGLBL[l.action]||l.action)+'</span> '+
       esc(l.target||'')+'</div>'+
-      '<div class="tiny muted">'+fmtDT(l.at)+' · '+esc(byName(l.by))+(l.details?' · '+esc(l.details):'')+'</div></div></div>'}).join('');
+      '<div class="tiny muted">'+fmtDT(l.at)+' · '+esc(logWho(l))+(l.details?' · '+esc(l.details):'')+'</div></div></div>'}).join('');
 }
 function saveCustomer(d){var c={id:d.id||uid('c'),name:d.name.trim(),phone:(d.phone||'').trim(),address:(d.address||'').trim(),createdAt:d.createdAt||nowISO()};
   if(d.id){
@@ -860,7 +930,7 @@ function seedDemo(){
   if(DB.orders[5]){DB.orders[5].fulfillment='delivery';DB.orders[5].deliveryFee=25}
   if(DB.customers[1]){
     DB.customers[1].balance=300;
-    DB.customers[1].balanceLog=[{at:addDays(today(),-5)+'T12:00:00',amount:300,by:DB.users[0].name,note:'إضافة رصيد'}];
+    DB.customers[1].balanceLog=[{at:new Date(addDays(today(),-5)+'T12:00:00').toISOString(),amount:300,by:DB.users[0].name,note:'إضافة رصيد'}];
   }
   if(!DB.purchases.length){
     var ms=today().slice(0,7)+'-01';
@@ -875,7 +945,7 @@ function seedDemo(){
     DB.log.push({id:uid('l'),at:o.createdAt,by:DB.users[0].name,byId:DB.users[0].id,action:'order.add',
       target:'#'+o.no,details:'العميل: '+o.customerName+' · '+money(orderTotal(o))});
   });
-  DB.log.push({id:uid('l'),at:addDays(today(),-5)+'T12:00:00',by:DB.users[0].name,byId:DB.users[0].id,
+  DB.log.push({id:uid('l'),at:new Date(addDays(today(),-5)+'T12:00:00').toISOString(),by:DB.users[0].name,byId:DB.users[0].id,
     action:'balance.add',target:'منى عبد الله',details:'إضافة رصيد 300 ج.م'});
   DB.log.push({id:uid('l'),at:nowISO(),by:DB.users[0].name,byId:DB.users[0].id,action:'login',
     target:DB.users[0].name,details:'دخول للنظام'});
@@ -890,7 +960,7 @@ function tabsFor(){
 function navGroups(){
   var m=isMgr();
   var g=[{t:'لوحة الإدارة',items:[['dashboard','الرئيسية','🏠'],['orders','الطلبات','📋'],['new','طلب جديد','➕'],
-    ['board','المراحل','📊'],['customers','العملاء','👥']]}];
+    ['board','المراحل','📊'],['customers','العملاء','👥'],['garage','الجراج','🚗']]}];
   if(m) g.push({t:'الأقسام',items:[['purchases','المشتريات والمصاريف','🧾'],['salaries','الرواتب','💰'],
     ['report','التقارير','📈'],['services','الخدمات','🧺']]});
   var sys=[];
@@ -928,12 +998,16 @@ function renderNav(){
 function renderAlert(){
   var el=$('#alertBar'); if(!el) return;
   var rp=route().p;
-  if(!CUR||['invoice','statement','label'].indexOf(rp)>-1){el.classList.add('hidden');el.innerHTML='';return}
+  if(!CUR||['invoice','statement','label','greceipt'].indexOf(rp)>-1){el.classList.add('hidden');el.innerHTML='';return}
   var late=DB.orders.filter(isLate).length;
-  if(!late){el.classList.add('hidden');el.innerHTML='';return}
+  var gsoon=isMgr()?garageSoon():0;
+  if(!late&&!gsoon){el.classList.add('hidden');el.innerHTML='';return}
   el.classList.remove('hidden');
-  el.innerHTML='<a href="#/orders" data-act="goLate" style="display:flex;align-items:center;gap:8px;width:100%;color:inherit;text-decoration:none">'+
-    '<span class="ab-ic">⚠️</span><span>في '+plOrdersAdj(late)+' عن ميعادها — اضغط لعرضها</span></a>';
+  el.style.flexDirection='column'; el.style.alignItems='stretch'; el.style.gap='4px';
+  el.innerHTML=(late?'<a href="#/orders" data-act="goLate" style="display:flex;align-items:center;gap:8px;width:100%;color:inherit;text-decoration:none">'+
+    '<span class="ab-ic">⚠️</span><span>في '+plOrdersAdj(late)+' عن ميعادها — اضغط لعرضها</span></a>':'')+
+    (gsoon?'<a href="#/garage" style="display:flex;align-items:center;gap:8px;width:100%;color:inherit;text-decoration:none'+(late?';border-top:1px solid rgba(138,86,6,.25);padding-top:4px':'')+'">'+
+    '<span class="ab-ic">🚗</span><span>في '+gsoon+' اشتراك جراج قرب يخلص — اضغط لعرضهم</span></a>':'');
 }
 var VIEWS={};
 function render(){
@@ -974,7 +1048,9 @@ function bindLogin(){
 /* ---------- dashboard ---------- */
 function dashStats(){
   var t=today(), m=t.slice(0,7), newToday=0, active=0, late=0, due=0, cnt={};
-  var payToday=cashBetween(t,t), payMonth=cashBetween(m+'-01',t);
+  var cashToday=cashPayBetween(t,t), balToday=balanceIn(t,t);
+  var cashMonth=cashPayBetween(m+'-01',t), balMonth=balanceIn(m+'-01',t);
+  var payToday=r2(cashToday+balToday), payMonth=r2(cashMonth+balMonth);
   DB.orders.forEach(function(o){
     if(o.receivedAt===t) newToday++;
     if(o.status!=='delivered'){active++; if(isLate(o)) late++;}
@@ -983,9 +1059,14 @@ function dashStats(){
   });
   var top='—', topN=0;
   Object.keys(cnt).forEach(function(k){if(cnt[k]>topN){top=k;topN=cnt[k]}});
-  return {payToday:payToday,payMonth:payMonth,newToday:newToday,active:active,late:late,due:due,top:top,topN:topN};
+  return {payToday:payToday,payMonth:payMonth,cashToday:cashToday,balToday:balToday,
+    cashMonth:cashMonth,balMonth:balMonth,newToday:newToday,active:active,late:late,due:due,top:top,topN:topN};
 }
 
+function cashSub(cashPay,bal){
+  if(num(bal)>0) return 'دفع كاش '+money(cashPay)+' · شحن رصيد '+money(bal);
+  return 'دفع كاش';
+}
 function byName(v){v=(v||'').trim();return isPlaceholderName(v)?'المدير':v}
 function isPlaceholderName(n){n=(n||'').trim();return !n||n==='صاحب المغسلة'||n==='المدير'||n==='مدير المغسلة'}
 function greetName(){var n=((CUR&&CUR.name)||'').trim();
@@ -994,7 +1075,7 @@ function greetName(){var n=((CUR&&CUR.name)||'').trim();
 function whoLine(){var n=((CUR&&CUR.name)||'').trim(),role=(CUR&&CUR.role==='manager')?'المدير':'موظف';return isPlaceholderName(n)?role:n+' · '+role}
 function empDashboard(){
   var t=today();
-  var wd=new Date().toLocaleDateString('ar-EG',{weekday:'long'});
+  var wd=nowDate().toLocaleDateString('ar-EG',{weekday:'long'});
   var ready=DB.orders.filter(function(o){return o.status==='ready'});
   var dueToday=DB.orders.filter(function(o){return o.status!=='delivered'&&o.dueAt===t});
   var late=DB.orders.filter(isLate);
@@ -1045,7 +1126,7 @@ function lateList(limit){
 VIEWS.dashboard=function(){
   if(!isMgr()) return empDashboard();
   var t=today(), m=t.slice(0,7), ps=periodStats(m+'-01',t), ds=dashStats();
-  var wd=new Date().toLocaleDateString('ar-EG',{weekday:'long'});
+  var wd=nowDate().toLocaleDateString('ar-EG',{weekday:'long'});
   var dueToday=DB.orders.filter(function(o){return o.status!=='delivered'&&o.dueAt===t});
   var recent=DB.orders.slice().sort(function(a,b){return String(b.createdAt||'')<String(a.createdAt||'')?-1:1}).slice(0,4);
   var debt=DB.customers.map(function(c){
@@ -1059,8 +1140,8 @@ VIEWS.dashboard=function(){
     '<button class="btn primary sm" type="button" data-act="newOrder">+ طلب جديد</button></div>'+
     (MEM?'<div class="warnbar">⚠️ المتصفح ده مش بيحفظ البيانات محليًا. افتح الملف في Chrome أو Safari عشان البيانات تتحفظ.</div>':'')+
     '<div class="kpis">'+
-    '<div class="kpi money"><div class="k-l">محصّل النهاردة</div><div class="k-v">'+money(ds.payToday)+'</div><div class="k-s">كاش وشحن رصيد النهاردة</div></div>'+
-    '<div class="kpi money"><div class="k-l">محصّل الشهر</div><div class="k-v">'+money(ds.payMonth)+'</div><div class="k-s">من أول '+monthLabel(m)+'</div></div>'+
+    '<div class="kpi money"><div class="k-l">محصّل النهاردة</div><div class="k-v">'+money(ds.payToday)+'</div><div class="k-s">'+cashSub(ds.cashToday,ds.balToday)+'</div></div>'+
+    '<div class="kpi money"><div class="k-l">محصّل الشهر</div><div class="k-v">'+money(ds.payMonth)+'</div><div class="k-s">'+cashSub(ds.cashMonth,ds.balMonth)+'</div><div class="k-s" style="opacity:.75">من أول '+monthLabel(m)+'</div></div>'+
     '<div class="kpi '+(ps.net>=0?'':'warn')+'"><div class="k-l">صافي ربح الشهر</div><div class="k-v">'+money(ps.net)+'</div><div class="k-s">محصّل − مصاريف · قبل استكمال مصاريف الشهر</div></div>'+
     '<div class="kpi '+(ps.dueAll>0?'warn':'')+'"><div class="k-l">مستحق على العملاء</div><div class="k-v">'+money(ps.dueAll)+'</div><div class="k-s">على كل الطلبات · مش إيراد لحد ما يتدفع</div></div>'+
     '<div class="kpi"><div class="k-l">طلبات شغالة</div><div class="k-v">'+DB.orders.filter(function(o){return o.status!=='delivered'}).length+'</div><div class="k-s">لسه ما اتسلّمتش</div></div>'+
@@ -1087,6 +1168,12 @@ VIEWS.dashboard=function(){
     '<div class="totalbar" style="margin-top:10px"><span>صافي الربح<div class="tiny" style="opacity:.8;font-weight:600">قبل استكمال مصاريف الشهر</div></span>'+
     '<span class="tv'+(ps.net<0?' neg':'')+'">'+money(ps.net)+'</span></div>'+
     '<div class="tiny muted" style="margin-top:8px">المستحق على العملاء ('+money(ps.dueAll)+') مش داخل الإيراد — بيتحسب إيراد وقت ما يتدفع.</div></div>'+
+    (isMgr()?'<div class="card" style="margin-top:12px"><div class="card-h"><h3>🚗 الجراج</h3>'+
+      '<a class="small" href="#/garage" style="color:var(--brand-d);font-weight:700">الجراج ›</a></div>'+
+      '<div class="stat-line"><span>عربيات في الجراج</span><b>'+plCars(garageActive())+'</b></div>'+
+      '<div class="stat-line"><span>إيراد الجراج الشهر ده</span><b style="color:var(--green)">'+money(garageCashIn(m+'-01',t))+'</b></div>'+
+      (garageSoon()?'<div class="stat-line"><span>قربوا يخلصوا</span><b style="color:var(--amber)">'+plCars(garageSoon())+'</b></div>':'')+
+      '<div class="tiny muted" style="margin-top:6px">إيراد الجراج منفصل — مش داخل محصّل المغسلة ولا صافي ربحها.</div></div>':'')+
     '<div class="card" style="margin-top:12px"><div class="card-h"><h3>🏆 أكتر خدمة مطلوبة</h3>'+
     '<a class="small" href="#/report" style="color:var(--mint);font-weight:700">التقرير ›</a></div>'+
     '<div class="row"><div class="grow"><div style="font-weight:800;font-size:16px">'+esc(ds.top)+'</div>'+
@@ -1771,7 +1858,9 @@ function reportHTML(){
     '<div class="tiny muted" style="margin:6px 0 2px">المحصّل + المتبقي = إجمالي الطلبات.</div>'+
     '</div>'+
     '<div class="card"><div class="card-h"><h3>💵 الإيراد والمصروفات</h3><span class="pill">'+(r.partial?'صافي الفترة':'صافي ربح الشهر')+'</span></div>'+
-    '<div class="stat-line"><span>كاش محصّل في الفترة (من كل الطلبات)</span><b style="color:var(--green)">'+money(r.cash)+'</b></div>'+
+    '<div class="stat-line"><span>دفع كاش في الفترة (من كل الطلبات)</span><b style="color:var(--green)">'+money(r.cashPay)+'</b></div>'+
+    '<div class="stat-line"><span>شحن رصيد العملاء</span><b style="color:var(--green)">'+money(r.balIn)+'</b></div>'+
+    '<div class="stat-line"><span><b>إجمالي المحصّل</b></span><b style="color:var(--green)">'+money(r.cash)+'</b></div>'+
     '<div class="stat-line"><span>مشتريات (مسحوق وصابون...)</span><b style="color:var(--red)">'+money(-r.buys)+'</b></div>'+
     '<div class="stat-line"><span>مصاريف التشغيل (كهرباء ومياه وإيجار)</span><b style="color:var(--red)">'+money(-r.exps)+'</b></div>'+
     (r.partial?'':'<div class="stat-line"><span>'+salLabel(r.salMonths,r.salFull)+'</span><b style="color:var(--red)">'+money(-r.salFull)+'</b></div>')+
@@ -2076,9 +2165,9 @@ var LOGLBL={'login':'دخول','order.add':'طلب جديد','order.edit':'تع�
 'customer.delete':'حذف عميل','service.add':'خدمة جديدة','service.edit':'تعديل خدمة','service.delete':'حذف خدمة',
 'service.toggle':'تشغيل/إيقاف خدمة','purchase.add':'مشترى جديد','expense.add':'مصروف جديد',
 'purchase.delete':'حذف مشترى/مصروف','user.add':'موظف جديد','user.edit':'تعديل موظف','user.delete':'حذف موظف',
-'user.toggle':'تشغيل/إيقاف موظف','settings.edit':'بيانات المحل','balance.add':'إضافة رصيد',
+'garage.add':'عربية جديدة','garage.edit':'تعديل عربية','garage.pay':'دفعة جراج','garage.delete':'حذف عربية','garage.out':'خروج عربية','garage.prices':'أسعار الجراج','user.toggle':'تشغيل/إيقاف موظف','settings.edit':'بيانات المحل','balance.add':'إضافة رصيد',
 'balance.use':'خصم من الرصيد','data.clear':'مسح البيانات','data.restore':'استعادة نسخة',
-'salary.edit':'تعديل راتب','payroll.add':'مرتب مدفوع','payroll.delete':'حذف مرتب','attendance.add':'حضور/غياب','attendance.delete':'حذف حضور','customers.export':'تصدير عملاء'};
+'backup.download':'نسخة احتياطية','report.csv':'تنزيل تقرير','salary.edit':'تعديل راتب','payroll.add':'مرتب مدفوع','payroll.delete':'حذف مرتب','attendance.add':'حضور/غياب','attendance.delete':'حذف حضور','customers.export':'تصدير عملاء'};
 function logColor(a){
   if(/delete|clear/.test(a)) return 'st-late';
   if(/add|login/.test(a)) return 'st-ready';
@@ -2102,7 +2191,7 @@ function renderLogList(){
     return '<div class="prow"><div class="grow"><div style="font-weight:700;font-size:13.5px">'+
       '<span class="badge '+(logColor(l.action)||'st-received')+'">'+esc(LOGLBL[l.action]||l.action)+'</span> '+
       esc(l.target||'')+'</div>'+
-      '<div class="tiny muted">'+fmtDT(l.at)+' · '+esc(byName(l.by))+(l.details?' · '+esc(l.details):'')+'</div></div></div>';
+      '<div class="tiny muted">'+fmtDT(l.at)+' · '+esc(logWho(l))+(l.details?' · '+esc(l.details):'')+'</div></div></div>';
   }).join('');
 }
 VIEWS.logs=function(){
@@ -2130,6 +2219,8 @@ VIEWS.more=function(){
     '<div class="seg">'+
       '<button type="button" data-act="setTheme" data-id="light" class="'+(themeVal()==='light'?'on':'')+'">☀️ فاتح</button>'+
       '<button type="button" data-act="setTheme" data-id="dark" class="'+(themeVal()==='dark'?'on':'')+'">🌙 غامق</button></div></div>'+
+  '<div class="card"><div class="card-h"><h3>الجراج</h3></div>'+
+    '<a class="stat-line" href="#/garage"><span>🚗 عربيات الجراج</span><b>›</b></a></div>'+
   (isMgr?'<div class="card"><div class="card-h"><h3>الإعدادات والتقارير</h3></div>'+
     '<a class="stat-line" href="#/services"><span>🧺 الخدمات</span><b>›</b></a>'+
     '<a class="stat-line" href="#/purchases"><span>🧾 المشتريات والمصاريف</span><b>›</b></a>'+
@@ -2165,7 +2256,7 @@ AFTER.more=function(){
         var d=JSON.parse(rd.result);
         if(!d||!d.users||!d.orders) throw new Error('bad');
         DB=d; if(!DB.counter) DB.counter=1000;
-        DB.log=DB.log||[]; DB.log.push({id:uid('l'),at:nowISO(),by:(CUR&&CUR.name)||'—',byId:(CUR&&CUR.id)||'',action:'data.restore',target:'نسخة احتياطية',details:''});
+        DB.log=DB.log||[]; DB.log.push({id:uid('l'),at:nowISO(),by:(CUR&&CUR.name)||'—',byId:(CUR&&CUR.id)||'',action:'data.restore',target:'نسخة احتياطية',details:DB.orders.length+' طلب \u00B7 '+DB.customers.length+' عميل'});
         persist();
         toast('تم استعادة النسخة','ok'); go('dashboard'); render();
       }catch(err){toast('الملف مش صالح','bad')}
@@ -2432,6 +2523,7 @@ var ACT={
   addItem:function(){ syncItems(); FORM.items.push(blankItem()); renderItems(); },
   delItem:function(idx){ syncItems(); FORM.items.splice(num(idx),1); if(!FORM.items.length) FORM.items.push(blankItem()); renderItems(); },
   editService:function(id){
+    if(!isMgr()) return denyMgr();
     var s=DB.services.find(function(x){return x.id===id}); if(!s) return;
     SVC_EDIT=id; render();
     $('#svcName').value=s.name; $('#svcUnit').value=s.unit||'';
@@ -2456,6 +2548,7 @@ var ACT={
     });
   },
   editUser:function(id){
+    if(!isMgr()) return denyMgr();
     var u=DB.users.find(function(x){return x.id===id}); if(!u) return;
     USR_EDIT=id; render();
     $('#uName').value=u.name; $('#uUser').value=u.username; $('#uPass').value=''; $('#uPass').placeholder='سيبها فاضية لو مش عايز تغيّرها';
@@ -2502,6 +2595,7 @@ var ACT={
     lines.push('"رواتب","","","","","","","","","","'+rr.sal+'",""');
     lines.push('"صافي الربح","","","","","","","","","","'+rr.net+'",""');
     downloadFile('تقرير-المغسلة-'+RPT.from+'_'+RPT.to+'.csv','\uFEFF'+lines.join('\r\n'));
+    logAct('report.csv','تقرير',fmtDate(RPT.from)+' \u2190 '+fmtDate(RPT.to)); persist();
     toast('تم تنزيل التقرير','ok');
   },
   backup:function(){
@@ -2509,6 +2603,8 @@ var ACT={
     needMgrPass({title:'تنزيل نسخة احتياطية',body:'النسخة فيها كل بيانات المحل — محتاجة كلمة سر صاحب المحل.',ok:'تنزيل'}).then(function(okp){
       if(!okp) return;
       downloadFile('نسخة-المغسلة-'+today()+'.json',JSON.stringify(DB,null,1),'application/json');
+      logAct('backup.download','نسخة احتياطية','ملف بتاريخ '+fmtDate(today())+' \u00B7 '+DB.orders.length+' طلب');
+      persist();
       toast('تم تنزيل النسخة','ok');
     });
   },
@@ -2525,6 +2621,248 @@ var ACT={
   }
 };
 
+/* ---------- الجراج ---------- */
+var GEDIT=null, GFILTER='all', GQ='';
+function garageArr(){DB.garage=DB.garage||[];return DB.garage}
+function garagePrices(){var g=(DB.settings&&DB.settings.garage)||{};return {daily:num(g.dailyPrice),monthly:num(g.monthlyPrice)}}
+function garagePriceFor(kind){var p=garagePrices();return kind==='monthly'?p.monthly:p.daily}
+function garagePaid(g){return r2((g.payments||[]).reduce(function(s,p){return s+num(p.amount)},0))}
+function garageDue(g){return r2(Math.max(0,num(g.amount)-garagePaid(g)))}
+function garageOver(g){return r2(Math.max(0,garagePaid(g)-num(g.amount)))}
+function garageStatus(g){
+  var t=today();
+  if(String(g.end||'')<t) return {k:'done',l:'منتهي',c:'st-delivered'};
+  if(String(g.end||'')<=addDays(t,3)) return {k:'soon',l:'قرب يخلص',c:'st-washing'};
+  return {k:'on',l:'شغال',c:'st-ready'};
+}
+function plCars(n){n=num(n);if(n===1)return 'عربية واحدة';if(n===2)return 'عربيتين';if(n>=3&&n<=10)return n+' عربيات';return n+' عربية'}
+function garageSoon(){return garageArr().filter(function(g){return garageStatus(g).k==='soon'}).length}
+function garageActive(){return garageArr().filter(function(g){return garageStatus(g).k!=='done'}).length}
+function garageCashIn(f,t){var v=0;garageArr().forEach(function(g){(g.payments||[]).forEach(function(p){
+  var d=dayOf(p.at); if(d>=f&&d<=t) v=r2(v+num(p.amount))})});return v}
+function garageMatches(g){
+  if(GFILTER!=='all'&&garageStatus(g).k!==GFILTER) return false;
+  var q=String(GQ||'').trim().toLowerCase();
+  if(!q) return true;
+  return (String(g.owner||'')+' '+String(g.plate||'')+' '+String(g.model||'')).toLowerCase().indexOf(q)>-1;
+}
+function addMonthsYMD(ymd,n){
+  var d=new Date(ymd+'T12:00:00'); if(isNaN(d)) return ymd;
+  var day=d.getDate(); d.setDate(1); d.setMonth(d.getMonth()+num(n||1));
+  var last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();
+  d.setDate(Math.min(day,last));
+  return localISO(d).slice(0,10);
+}
+function garageFormHTML(){
+  var m=isMgr();
+  var edit=GEDIT?garageArr().find(function(g){return g.id===GEDIT}):null;
+  var st=edit?String(edit.start||today()):today();
+  var kind=edit?edit.kind:'monthly';
+  var months=1;
+  var amount=edit?num(edit.amount):garagePriceFor(kind);
+  return '<div class="card"><div class="card-h"><h3>'+(edit?('تعديل عربية '+esc(edit.plate)):'إضافة عربية')+'</h3></div>'+
+    '<div class="grid2">'+
+      '<div class="field"><label>اسم صاحب العربية *</label><input id="gOwner" value="'+(edit?esc(edit.owner):'')+'"></div>'+
+      '<div class="field"><label>رقم العربية *</label><input id="gPlate" dir="ltr" placeholder="ABC 1234" value="'+(edit?esc(edit.plate):'')+'"></div>'+
+    '</div>'+
+    '<div class="field"><label>الموديل (اختياري)</label><input id="gModel" placeholder="تويوتا كورولا" value="'+(edit?esc(edit.model||''):'')+'"></div>'+
+    '<div class="grid2">'+
+      '<div class="field"><label>نوع الاشتراك</label><select id="gKind">'+
+        '<option value="monthly"'+(kind==='monthly'?' selected':'')+'>شهري</option>'+
+        '<option value="daily"'+(kind==='daily'?' selected':'')+'>يومي</option></select></div>'+
+      (m?'<div class="field"><label>تاريخ البداية</label><input id="gStart" type="text" inputmode="numeric" placeholder="يوم/شهر/سنة" value="'+dmy(st)+'"></div>'
+        :'<div class="field"><label>مدة الاشتراك (شهور)</label><input id="gMonths" type="number" min="1" max="24" step="1" inputmode="numeric" value="1"></div>')+
+    '</div>'+
+    (m?'<div class="grid2">'+
+      '<div class="field"><label>تاريخ النهاية</label><input id="gEnd" type="text" inputmode="numeric" placeholder="يوم/شهر/سنة" value="'+(edit?dmy(edit.end):dmy(addMonthsYMD(today(),1)))+'"></div>'+
+      '<div class="field"><label>المبلغ (ج.م)</label><input id="gAmount" type="number" min="0" step="0.01" inputmode="decimal" value="'+amount+'"></div>'+
+      '</div>'+
+      '<div class="grid2">'+
+      '<div class="field"><label>المدفوع (ج.م)</label><input id="gPaid" type="number" min="0" step="0.01" inputmode="decimal" value="'+(edit?garagePaid(edit):amount)+'"></div>'+
+      '<div class="field"><label>ملاحظات</label><input id="gNotes" placeholder="مثال: مفتاح مع الأمن" value="'+(edit?esc(edit.notes||''):'')+'"></div>'+
+      '</div>'
+      :'<div class="card" style="box-shadow:none;background:var(--brand-soft);border-color:var(--line);padding:10px 12px;margin-bottom:10px">'+
+        '<div class="tiny muted">السعر بيتحدد من إعدادات الجراج: '+
+        '<b style="color:var(--brand-d)">'+money(garagePrices().daily)+' / يوم</b> · <b style="color:var(--brand-d)">'+money(garagePrices().monthly)+' / شهر</b></div></div>')+
+    '<div class="form-actions"><button class="btn primary" type="button" data-act="saveGarage">'+(edit?'حفظ التعديل':'حفظ العربية')+'</button>'+
+    (edit?'<button class="btn ghost" type="button" data-act="cancelGarage">إلغاء</button>':'')+'</div></div>';
+}
+function garageCardHTML(g){
+  var m=isMgr(), st=garageStatus(g);
+  return '<div class="ocard"><div class="oc-top"><div class="grow">'+
+    '<div class="oc-name">'+esc(g.owner)+'</div>'+
+    '<div class="oc-meta" dir="ltr" style="text-align:right">'+esc(g.plate)+(g.model?' · '+esc(g.model):'')+'</div>'+
+    '<div class="oc-meta">'+(g.kind==='monthly'?'شهري':'يومي')+' · '+fmtDate(g.start)+' ← '+fmtDate(g.end)+'</div></div>'+
+    '<span class="badge '+st.c+'">'+st.l+'</span></div>'+
+    (m?'<div class="oc-money"><span>المبلغ <b>'+money(g.amount)+'</b></span><span>المدفوع <b>'+money(garagePaid(g))+'</b></span>'+
+      (garageDue(g)>0?'<span style="color:var(--red)">المتبقي <b>'+money(garageDue(g))+'</b></span>':'<span style="color:var(--green)">مدفوع بالكامل</span>')+'</div>':'')+
+    (m?'<div class="oc-actions">'+
+      '<a class="btn xs ghost" href="#/greceipt/'+g.id+'">🧾 إيصال</a>'+
+      (garageDue(g)>0?'<button class="btn xs primary" type="button" data-act="payGarage" data-id="'+g.id+'">دفعة</button>':'')+
+      '<button class="btn xs ghost" type="button" data-act="editGarage" data-id="'+g.id+'">تعديل</button>'+
+      (st.k!=='done'?'<button class="btn xs amber" type="button" data-act="outGarage" data-id="'+g.id+'">خروج العربية</button>':'')+
+      '<button class="btn xs danger" type="button" data-act="delGarage" data-id="'+g.id+'">حذف</button></div>':'')+
+    '</div>';
+}
+VIEWS.garage=function(){
+  var m=isMgr(), arr=garageArr();
+  var soon=garageSoon(), act=garageActive();
+  var list=arr.slice().sort(function(a,b){return String(b.start||'')<String(a.start||'')?-1:1}).filter(garageMatches);
+  return '<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">الجراج</h2><div class="grow"></div>'+
+    '<span class="pill">'+plCars(act)+'</span></div>'+
+    (m?'<div class="card"><div class="card-h"><h3>إعدادات الجراج</h3></div>'+
+      '<div class="grid2"><div class="field"><label>سعر اليوم (ج.م)</label><input id="gPriceD" type="number" min="0" step="0.01" inputmode="decimal" value="'+garagePrices().daily+'"></div>'+
+      '<div class="field"><label>سعر الشهر (ج.م)</label><input id="gPriceM" type="number" min="0" step="0.01" inputmode="decimal" value="'+garagePrices().monthly+'"></div></div>'+
+      '<button class="btn ghost sm" type="button" data-act="saveGaragePrice">حفظ الأسعار</button></div>':'')+
+    garageFormHTML()+
+    '<div class="card"><div class="field" style="margin:0"><input id="gSearch" placeholder="ابحث بالاسم أو رقم العربية" value="'+esc(GQ)+'"></div>'+
+      '<div class="chips wrapc" style="margin-top:8px">'+
+        [['all','الكل'],['on','شغال'],['soon','قرب يخلص'],['done','منتهي']].map(function(c){
+          return '<button type="button" class="chip '+(GFILTER===c[0]?'on':'')+'" data-act="gFilter" data-id="'+c[0]+'">'+c[1]+'</button>'}).join('')+
+      '</div></div>'+
+    '<div class="sec-title">العربيات ('+list.length+')'+(m&&soon?' · '+soon+' قربوا يخلصوا':'')+'</div>'+
+    (list.length?list.map(garageCardHTML).join(''):'<div class="empty"><span class="big">🚗</span>مفيش عربيات في الجراج</div>');
+};
+AFTER.garage=function(){
+  var q=$('#gSearch');
+  if(q) q.addEventListener('input',function(){GQ=q.value;var box=$('#app');
+    var keep=document.activeElement===q; render();
+    var q2=$('#gSearch'); if(q2&&keep){q2.focus();q2.value=GQ;q2.setSelectionRange(GQ.length,GQ.length)}});
+  var k=$('#gKind'), s=$('#gStart'), e=$('#gEnd'), a=$('#gAmount'), mo=$('#gMonths');
+  var sync=function(){
+    var kind=k?k.value:'monthly';
+    var start=s?parseDMY(s.value,today()):today();
+    if(!start) start=today();
+    if(e){ e.value=dmy(kind==='monthly'?addMonthsYMD(start,(mo&&mo.value)||1):addDays(start,1)) }
+    if(a&&!GEDIT){ a.value=garagePriceFor(kind) }
+    var p=$('#gPaid'); if(p&&!GEDIT){ p.value=(a?a.value:garagePriceFor(kind)) }
+  };
+  [k,s,e,mo].forEach(function(el){if(el){el.addEventListener('change',sync);el.addEventListener('input',sync)}});
+};
+VIEWS.greceipt=function(id){
+  var g=garageArr().find(function(x){return x.id===id});
+  if(!g) return '<div class="empty">العربية مش موجودة</div>';
+  var st=DB.settings||{}, sst=garageStatus(g);
+  return '<div class="row no-print" style="margin-bottom:12px"><a class="btn xs ghost" href="#/garage">← رجوع للجراج</a>'+
+    '<div class="grow"></div><button class="btn sm primary" type="button" data-act="printPage">🖨️ طباعة / حفظ PDF</button></div>'+
+  '<div class="inv">'+
+    '<div class="inv-head"><img class="inv-word" src="'+LOGO_WORD+'" alt="'+esc(st.shopName||'مغسلة أنوش')+'">'+
+    '<div class="inv-meta">إيصال جراج<br>'+fmtDate(today())+'</div></div>'+
+    '<div class="inv-cust"><b>صاحب العربية:</b> '+esc(g.owner)+'<br><b>رقم العربية:</b> <span dir="ltr">'+esc(g.plate)+'</span>'+
+      (g.model?' · <b>الموديل:</b> '+esc(g.model):'')+'<br><b>الاشتراك:</b> '+(g.kind==='monthly'?'شهري':'يومي')+
+      ' · من '+fmtDate(g.start)+' إلى '+fmtDate(g.end)+'</div>'+
+    '<table class="inv-table"><thead><tr><th>البيان</th><th>المبلغ</th></tr></thead><tbody>'+
+      '<tr><td>قيمة الاشتراك ('+(g.kind==='monthly'?'شهري':'يومي')+')</td><td class="nw"><b>'+money(g.amount)+'</b></td></tr>'+
+      '<tr><td>المدفوع</td><td class="nw"><b>'+money(garagePaid(g))+'</b></td></tr>'+
+      '<tr><td>المتبقي</td><td class="nw"><b>'+money(garageDue(g))+'</b></td></tr>'+
+    '</tbody></table>'+
+    '<div class="inv-foot">'+esc(st.shopName||'مغسلة أنوش')+' · جراج</div></div>';
+};
+ACT.gFilter=function(v){GFILTER=(v==='on'||v==='soon'||v==='done')?v:'all';render()};
+ACT.cancelGarage=function(){GEDIT=null;render()};
+ACT.editGarage=function(id){
+  if(!isMgr()) return denyMgr();
+  GEDIT=id; render(); window.scrollTo(0,0);
+};
+ACT.saveGarage=function(){
+  var m=isMgr();
+  var owner=($('#gOwner')||{}).value||'', plate=($('#gPlate')||{}).value||'', model=($('#gModel')||{}).value||'';
+  var kind=(($('#gKind')||{}).value==='daily')?'daily':'monthly';
+  if(!owner.trim()) return toast('اكتب اسم صاحب العربية','bad');
+  if(!plate.trim()) return toast('اكتب رقم العربية','bad');
+  var start=today(), end='', amount=0, paid=0, notes='';
+  if(m){
+    start=parseDMY((($('#gStart')||{}).value||'').trim(),'');
+    end=parseDMY((($('#gEnd')||{}).value||'').trim(),'');
+    amount=r2(num((($('#gAmount')||{}).value)));
+    paid=r2(num((($('#gPaid')||{}).value)));
+    notes=((($('#gNotes')||{}).value)||'').trim();
+    if(!start) return toast('تاريخ البداية مش مظبوط — اكتبه يوم/شهر/سنة','bad');
+    if(!end) return toast('تاريخ النهاية مش مظبوط — اكتبه يوم/شهر/سنة','bad');
+    if(end<start) return toast('تاريخ النهاية قبل البداية','bad');
+    if(amount<=0) return toast('اكتب مبلغ الاشتراك','bad');
+    if(paid>amount+0.001) return toast('المدفوع أكبر من المبلغ — عدّله','bad');
+  }else{
+    var months=Math.max(1,Math.min(24,num((($('#gMonths')||{}).value)||1)));
+    amount=garagePriceFor(kind);
+    paid=amount;
+    end=kind==='monthly'?addMonthsYMD(start,months):addDays(start,1);
+    if(amount<=0) return toast('السعر مش متحدد — كلّم صاحب المحل','bad');
+  }
+  if(GEDIT){
+    if(!m) return denyMgr();
+    var g=garageArr().find(function(x){return x.id===GEDIT});
+    if(!g) { GEDIT=null; return render() }
+    var oldAmt=num(g.amount), oldPaid=garagePaid(g);
+    g.owner=owner.trim(); g.plate=plate.trim(); g.model=model.trim(); g.kind=kind;
+    g.start=start; g.end=end; g.notes=notes;
+    if(m){ g.amount=amount;
+      if(paid!==oldPaid){
+        g.payments=g.payments||[];
+        var diff=r2(paid-oldPaid);
+        if(diff>0) g.payments.push({id:uid('gp'),amount:diff,at:nowISO(),by:CUR.name});
+        else g.payments.push({id:uid('gp'),amount:diff,at:nowISO(),by:CUR.name,reversal:true});
+      }
+    }
+    logAct('garage.edit',g.plate,'المبلغ: '+money(g.amount)+' · المدفوع: '+money(garagePaid(g)));
+    GEDIT=null; persist(); toast('تم حفظ التعديل','ok'); render(); return;
+  }
+  var rec={id:uid('g'),owner:owner.trim(),plate:plate.trim(),model:model.trim(),kind:kind,start:start,end:end,
+    amount:amount,paid:paid,notes:notes,by:(CUR&&CUR.name)||'',at:nowISO(),payments:[]};
+  if(paid>0) rec.payments.push({id:uid('gp'),amount:paid,at:nowISO(),by:(CUR&&CUR.name)||''});
+  garageArr().push(rec);
+  logAct('garage.add',rec.plate,'اشتراك '+(kind==='monthly'?'شهري':'يومي')+' · '+money(amount));
+  persist(); toast('تم تسجيل العربية','ok'); render();
+};
+ACT.payGarage=function(id){
+  if(!isMgr()) return denyMgr();
+  var g=garageArr().find(function(x){return x.id===id}); if(!g) return;
+  var due=garageDue(g);
+  if(due<=0) return toast('الاشتراك مدفوع بالكامل','ok');
+  askPass({title:'تسجيل دفعة جراج',body:'دفع '+money(due)+' لصاحب العربية '+g.owner+'. اكتب كلمة سر صاحب المحل.',ok:'تسجيل'}).then(function(pw){
+    if(pw===null) return;
+    if(!verifyMgrPass(pw)) return toast('كلمة السر غلط','bad');
+    var v=due;
+    g.payments=g.payments||[]; g.payments.push({id:uid('gp'),amount:v,at:nowISO(),by:CUR.name});
+    logAct('garage.pay',g.plate,'دفعة '+money(v));
+    persist(); toast('تم تسجيل الدفعة','ok'); render();
+  });
+};
+ACT.outGarage=function(id){
+  if(!isMgr()) return denyMgr();
+  var g=garageArr().find(function(x){return x.id===id}); if(!g) return;
+  askConfirm({icon:'🚗',title:'تسجيل خروج العربية '+g.plate+'؟',danger:true,ok:'أيوه خرجت',pass:true,
+    body:'الاشتراك هيتقفل النهاردة، والعربية مش هتتحسب في الجراج.'}).then(function(yes){
+    if(!yes) return;
+    g.end=today(); g.checkedOutAt=nowISO();
+    logAct('garage.out',g.plate,'خروج العربية');
+    persist(); toast('تم تسجيل الخروج','ok'); render();
+  });
+};
+ACT.delGarage=function(id){
+  if(!isMgr()) return denyMgr();
+  var g=garageArr().find(function(x){return x.id===id}); if(!g) return;
+  askConfirm({icon:'🗑️',title:'حذف عربية '+g.plate+'؟',danger:true,ok:'أيوه امسح',pass:true,
+    body:'هتتحذف من الجراج نهائيًا، وإيرادها هيتشال من حسابات الجراج.'}).then(function(yes){
+    if(!yes) return;
+    DB.garage=garageArr().filter(function(x){return x.id!==id});
+    logAct('garage.delete',g.plate,'حذف عربية');
+    persist(); toast('تم الحذف','ok'); render();
+  });
+};
+ACT.saveGaragePrice=function(){
+  if(!isMgr()) return denyMgr();
+  var d=r2(num((($('#gPriceD')||{}).value))), mo=r2(num((($('#gPriceM')||{}).value)));
+  askPass({title:'تعديل أسعار الجراج',body:'سعر اليوم '+money(d)+' وسعر الشهر '+money(mo)+'. اكتب كلمة سر صاحب المحل.',ok:'حفظ'}).then(function(pw){
+    if(pw===null) return;
+    if(!verifyMgrPass(pw)) return toast('كلمة السر غلط','bad');
+    DB.settings=DB.settings||{};
+    DB.settings.garage={dailyPrice:d,monthlyPrice:mo};
+    logAct('garage.prices','أسعار الجراج','يومي '+money(d)+' · شهري '+money(mo));
+    persist(); toast('تم حفظ الأسعار','ok'); render();
+  });
+};
+
 /* ---------- boot ---------- */
 document.addEventListener('click',function(e){
   var a=e.target.closest('[data-act]');
@@ -2535,6 +2873,7 @@ document.addEventListener('click',function(e){
   ACT[act](a.getAttribute('data-id')||'',a);
 });
 function boot(){
+  loadTimeOffset();
   loadDB();
   applyTheme();
   bindLogin();
@@ -2545,6 +2884,14 @@ function boot(){
   window.addEventListener('hashchange',render);
   render();
   syncBadge();
+  renderTimeBar();
+  setTimeout(syncClock,1200);
+  window.addEventListener('load',function(){ setTimeout(syncClock,600) });
+  setInterval(syncClock,600000);
+  window.addEventListener('online',function(){TIME.online=true;syncClock()});
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden&&TIME.syncedAt&&(Date.now()-Date.parse(TIME.syncedAt)>600000)) syncClock();
+  });
   if(syncReady()) setTimeout(trySync,1200);
 }
 boot();
