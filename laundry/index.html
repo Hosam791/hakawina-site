@@ -257,6 +257,8 @@ white-space:normal;line-height:1.35}
 .syncbar.warn{background:rgba(245,181,68,.14);color:#f6cf90}
 .syncbar.ok{background:rgba(61,220,151,.12);color:#9ef0c4}
 .syncbar.bad{background:rgba(251,125,125,.16);color:#ffc4c4}
+.iconbtn.warnb{background:var(--amber-soft);border-color:var(--amber);color:var(--amber)}
+.iconbtn:disabled{opacity:.6}
 .prow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .prow:last-of-type{border-bottom:0}
 .prow .btn{min-height:32px;padding:0 9px;font-size:12px}
@@ -457,6 +459,7 @@ input,select,textarea{min-height:44px;font-size:15px}
         <div class="spacer"></div>
         <span class="userchip" id="whoami2"></span>
         <button class="iconbtn" id="themeBtn" data-act="toggleTheme" type="button" title="الوضع الغامق / الفاتح" aria-label="الوضع الغامق أو الفاتح">🌙</button>
+        <button class="iconbtn" id="refreshBtn" data-act="refreshSafe" type="button" title="احفظ وحدّث الصفحة" aria-label="احفظ وحدّث الصفحة">حدّث</button>
         <button class="iconbtn" data-act="logout" type="button">خروج</button>
       </div>
       <div class="alertbar hidden" id="alertBar"></div>
@@ -792,7 +795,10 @@ function syncState(){
   return {k:'ok',t:'✅ متزامن'+(SYNC.lastSync?' · آخر تحديث '+syncAgo(SYNC.lastSync):''),c:'ok'};
 }
 function syncBadge(){
-  var el=$('#syncBadge'); if(!el) return;
+  var el=$('#syncBadge');
+  var rb=$('#refreshBtn');
+  if(rb){ var sk=syncState().k; rb.classList.toggle('warnb', syncOn()&&(sk==='offline'||sk==='pending'||sk==='error')) }
+  if(!el) return;
   var s=syncState();
   if(s.k==='off'){el.classList.add('hidden');el.innerHTML='';return}
   el.classList.remove('hidden');
@@ -1114,10 +1120,12 @@ function syncPush(cb){
   };
   syncPost(body,done);
 }
-function syncRun(){
-  if(!syncOn()||!DB){syncBadge();return}
+function syncRun(cb){
+  if(cb) SYNC.done=cb;
+  var fire=function(err){var d=SYNC.done;SYNC.done=null;if(d) d(err)};
+  if(!syncOn()||!DB){syncBadge();return fire(null)}
   if(SYNC.busy){SYNC.again=true;return}
-  if(!syncNet()){SYNC.mode='offline';syncBadge();return}
+  if(!syncNet()){SYNC.mode='offline';syncBadge();return fire(new Error('offline'))}
   SYNC.busy=true;SYNC.mode='busy';syncBadge();
   var finish=function(err){
     SYNC.busy=false;
@@ -1128,11 +1136,12 @@ function syncRun(){
       syncLog('فشل: '+SYNC.lastErr);
       syncBadge();
       if(SYNC.tries<=6) syncSchedule(Math.min(300000,8000*Math.pow(2,Math.min(SYNC.tries,5))));
-      return;
+      return fire(err);
     }
     SYNC.tries=0;SYNC.lastErr='';SYNC.mode=SYNC.pending?'pending':'idle';
     syncBadge();
     if(SYNC.again){SYNC.again=false;syncSchedule(800)}
+    fire(null);
   };
   syncGet(function(err,o){
     if(err) return finish(err);
@@ -1227,7 +1236,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-2';
+var APP_VER='2026.12.22-3';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -3036,6 +3045,7 @@ VIEWS.more=function(){
   '</div>':'')+
   '<div class="card"><div class="card-h"><h3>المزامنة</h3></div>'+
     '<a class="stat-line" href="#/sync"><span>'+esc(syncState().t)+'</span><b>›</b></a>'+
+    '<button class="btn ghost sm block" type="button" data-act="refreshSafe" style="margin-top:8px">🔄 احفظ وحدّث الصفحة</button>'+
     '<div class="tiny muted">'+(syncOn()?'البيانات بتتزامن بين الأجهزة عن طريق شيت المدير.':'البيانات محفوظة على الجهاز ده بس. اضغط للإعداد.')+'</div></div>'+
   (isMgr?'<div class="card"><div class="card-h"><h3>النسخ الاحتياطي</h3></div>'+
     '<div class="tiny muted" style="margin-bottom:9px">البيانات محفوظة على الجهاز ده. نزّل نسخة كل فترة عشان متضيعش.</div>'+
@@ -3774,6 +3784,39 @@ ACT.saveGaragePrice=function(){
 
 ACT.runAudit=function(){var h=$('#auditOut'); if(h){h.innerHTML=auditHTML(); toast('تم التدقيق','ok')}};
 
+/* ---------- زرار: احفظ وحدّث ---------- */
+function refreshSafe(){
+  if(document.querySelector('.ovl')) return;
+  var btn=$('#refreshBtn');
+  var setBusy=function(on){ if(!btn) return; btn.disabled=!!on; btn.textContent=on?'…':'حدّث' };
+  var ask=function(title,body){
+    askConfirm({icon:'🔄',title:title,body:body,ok:'أيوه حدّث'}).then(function(yes){ if(yes) location.reload() });
+  };
+  var done=function(){
+    setBusy(false);
+    var pending=!!(DB&&DB.meta&&DB.meta.dirty);
+    var rp=route().p;
+    if(!syncNet()){
+      askConfirm({icon:'📴',title:'النت واقف دلوقتي',
+        body:'كل البيانات محفوظة على الجهاز، وهتترفع لوحدها أول ما النت يرجع. مش هعمل تحديث دلوقتي لأن الصفحة مش هتفتح من غير نت.',
+        ok:'تمام'});
+      return;
+    }
+    if(pending) return ask('فيه تعديلات لسه ما اترفعتش',
+      'التعديلات محفوظة على الجهاز وهتترفع لوحدها أول ما المزامنة ترجع — مش هتضيع. تعمل تحديث دلوقتي؟');
+    if(rp==='new'||rp==='edit') return ask('في بيانات في الشاشة دي',
+      'لو عملت تحديث، اللي مكتوب في الشاشة دي من غير حفظ هيضيع. تعمل تحديث؟');
+    location.reload();
+  };
+  if(syncOn()&&syncNet()){
+    setBusy(true);
+    var called=false, fin=function(){ if(called) return; called=true; done() };
+    syncRun(fin);
+    setTimeout(fin,15000);
+  } else done();
+}
+ACT.refreshSafe=function(){ refreshSafe() };
+
 /* ---------- شاشة المزامنة ---------- */
 VIEWS.sync=function(){
   var st=syncState(), m=isMgr(), on=syncOn(), dc=syncDirtyCount();
@@ -3786,6 +3829,7 @@ VIEWS.sync=function(){
     '<div class="stat-line"><span>اسم الجهاز</span><b>'+esc(SYNC.device||'—')+'</b></div>'+
     '<div class="btn-row" style="margin-top:10px">'+
       '<button class="btn primary sm" type="button" data-act="syncNow">🔄 مزامنة الآن</button>'+
+      '<button class="btn ghost sm" type="button" data-act="refreshSafe">💾 احفظ وحدّث</button>'+
     '</div></div>';
   if(m){
     h+='<div class="card"><div class="card-h"><h3>إعداد المزامنة</h3></div>'+
