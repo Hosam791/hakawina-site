@@ -1264,7 +1264,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){if(fbOn()) fbSignOut();CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-15';
+var APP_VER='2026.12.22-16';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -1440,7 +1440,7 @@ function chart7(){
       '<div class="b" style="height:'+h+'%"></div><div class="l">'+esc(wd)+'</div></div>'}).join('')+'</div>';
 }
 var MONEY_ACTS={'order.add':1,'payment.add':1,'purchase.add':1,'expense.add':1,'salary.edit':1,'payroll.add':1,'balance.add':1,'balance.use':1,
-  'order.discount':1,'order.discount.approve':1,'payment.over':1,'balance.over':1,'balance.over.back':1,'balance.back':1,'balance.over.tocharge':1,'payment.delete':1,'order.customer.change':1,'balance.move':1};
+  'order.discount':1,'order.discount.approve':1,'payment.over':1,'balance.over':1,'balance.over.back':1,'balance.back':1,'balance.over.tocharge':1,'payment.delete':1,'order.customer.change':1,'balance.move':1,'order.delivery.fee':1};
 function recentOpsHTML(n){
   var rows=(DB.log||[]).filter(function(l){return MONEY_ACTS[l.action]}).map(function(l,i){return {l:l,i:i}}).sort(function(a,b){
     var ta=Date.parse(a.l.at)||0,tb=Date.parse(b.l.at)||0;
@@ -1959,8 +1959,8 @@ function formHTML(isEdit){
     '<div class="field '+(FORM.fulfillment==='delivery'?'':'hidden')+'" id="feeBox"><label>ثمن التوصيل</label>'+
       '<input id="fFee" type="number" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 30" value="'+
         (num(FORM.deliveryFee)>0?num(FORM.deliveryFee):(FORM.fulfillment==='delivery'?fmtQty(num((DB.settings||{}).deliveryPrice)):''))+
-        '"'+(isMgr()?'':' readonly style="background:#f1f5f9;color:#334155"')+'>'+
-      (isMgr()?'':'<div class="tiny muted">سعر التوصيل من إعدادات المحل</div>')+'</div>'+
+        '">'+
+      '<div class="tiny muted">السعر الافتراضي من إعدادات المحل — تقدر تغيّره، وكل تغيير بيتسجل في السجل.</div></div>'+
     '<div class="tiny muted">ثمن التوصيل بيتضاف على إجمالي الطلب وبيظهر بند لوحده في الفاتورة.</div></div>'+
   '<div class="card"><div class="card-h"><h3>📅 تفاصيل الطلب</h3></div>'+
     '<div class="grid2"><div class="field"><label>تاريخ الاستلام</label>'+
@@ -2014,7 +2014,7 @@ function bindForm(){
   });
   items.addEventListener('input',function(){syncItems();updateTotal()});
   var fee=$('#fFee');
-  if(fee) fee.addEventListener('input',function(){FORM.deliveryFee=num(fee.value);updateTotal()});
+  if(fee) fee.addEventListener('input',function(){FORM.deliveryFee=Math.max(0,num(fee.value));updateTotal()});
   var ub=$('#fUseBal'); if(ub) ub.addEventListener('change',updateTotal);
   var pd=$('#fPaid'); if(pd) pd.addEventListener('input',updateTotal);
   var dm=$('#fDiscMode'); if(dm) dm.addEventListener('change',updateTotal);
@@ -2072,12 +2072,11 @@ function saveOrder(){
   if(dueRaw&&!parseDMY(dueRaw,'')) return toast('تاريخ التسليم مش مظبوط — اكتبه يوم/شهر/سنة','bad');
   var notes=($('#fNotes').value||'').trim();
   if(due<rec) return toast('تاريخ التسليم قبل تاريخ الاستلام','bad');
-  var fee=FORM.fulfillment==='delivery'?r2(num(($('#fFee')||{}).value)):0;
+  var feeRaw=(($('#fFee')||{}).value||'').trim();
+  if(feeRaw!==''&&!/^[0-9]+(\.[0-9]{1,2})?$/.test(feeRaw)) return toast('ثمن التوصيل لازم رقم — صفر أو أكتر','bad');
+  var fee=FORM.fulfillment==='delivery'?r2(feeRaw===''?0:num(feeRaw)):0;
   if(!(fee>=0)) return toast('سعر التوصيل مش صح — لازم صفر أو أكتر','bad');
-  if(!isMgr()&&FORM.fulfillment==='delivery'){
-    var oFee=FORM.id?findOrder(FORM.id):null;
-    fee=(oFee&&num(oFee.deliveryFee)>0)?num(oFee.deliveryFee):r2(num((DB.settings||{}).deliveryPrice));
-  }
+  var oldFee=FORM.id?num((findOrder(FORM.id)||{}).deliveryFee):0;
   var grossPre=r2(items.reduce(function(s2,i){return s2+r2(num(i.qty)*num(i.price))},0)+fee);
   var discMode=((($('#fDiscMode')||{}).value)||'');
   var discVal=r2(num(($('#fDiscVal')||{}).value));
@@ -2142,6 +2141,7 @@ function saveOrder(){
     }
     o.customerId=cust.id;o.customerName=cust.name;o.customerPhone=cust.phone;o.items=items;
     o.receivedAt=rec;o.dueAt=due;o.notes=notes;o.fulfillment=FORM.fulfillment;o.deliveryFee=fee;
+    if(r2(fee)!==r2(oldFee)) logAct('order.delivery.fee','#'+o.no,'ثمن التوصيل من '+money(oldFee)+' لـ'+money(fee)+' — '+CUR.name);
     o.discMode=discMode; o.discVal=discVal;
     o.discBy=CUR.name; o.discApproved=discApproved;
     if(discNow>0) logAct('order.discount','#'+o.no,'خصم '+money(discNow)+' ('+fmtQty(discPct)+'%) — '+CUR.name+(discApproved?' · اعتماد المدير':''));
@@ -2168,6 +2168,7 @@ function saveOrder(){
     }
   }
   logAct('order.add','#'+ord.no,'العميل: '+cust.name+' · '+money(orderTotal(ord))+(fee>0?' · توصيل '+money(fee):''));
+  if(fee>0) logAct('order.delivery.fee','#'+ord.no,'توصيل '+money(fee)+' — '+CUR.name);
   persist();
   toast('تم استلام الطلب #'+ord.no,'ok');go('order/'+ord.id);render();
 }
@@ -3046,7 +3047,7 @@ var LOGLBL={'login':'دخول','order.add':'طلب جديد','order.edit':'تع�
 'backup.download':'نسخة احتياطية','report.csv':'تنزيل تقرير','salary.edit':'تعديل راتب','payroll.add':'مرتب مدفوع','payroll.delete':'حذف مرتب','attendance.add':'حضور/غياب','attendance.delete':'حذف حضور','customers.export':'تصدير عملاء',
 'order.discount':'خصم على طلب','order.discount.approve':'اعتماد خصم','balance.over':'دفعة زيادة لرصيد',
 'balance.over.back':'تسوية دفعة زيادة','balance.back':'رجوع رصيد','balance.over.tocharge':'تحويل زيادة لشحن رصيد',
-'order.customer.change':'تغيير عميل طلب','payment.over':'دفعة زيادة','balance.move':'نقل رصيد'};
+'order.customer.change':'تغيير عميل طلب','payment.over':'دفعة زيادة','balance.move':'نقل رصيد','order.delivery.fee':'ثمن التوصيل'};
 function logColor(a){
   if(/delete|clear/.test(a)) return 'st-late';
   if(/add|login/.test(a)) return 'st-ready';
