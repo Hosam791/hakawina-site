@@ -1242,6 +1242,12 @@ function loadDB(){try{var raw=localStorage.getItem(KEY);DB=raw?JSON.parse(raw):n
   DB.customers.forEach(function(c){if(c.balance==null) c.balance=0;if(!c.balanceLog) c.balanceLog=[]});
   DB.orders.forEach(function(o){if(!o.fulfillment) o.fulfillment='pickup';if(o.deliveryFee==null) o.deliveryFee=0});
   if(!DB.settings) DB.settings={shopName:'مغسلة أنوش',shopPhone:'',shopAddress:'',footer:'شكراً لتعاملكم معنا'};
+  /* ضمان إن أي جهاز جديد أو بيانات قديمة تبدأ بنفس افتراضيات المحل */
+  if(!DB.settings.garage) DB.settings.garage={dailyPrice:50,monthlyPrice:800};
+  if(DB.settings.garage.dailyPrice==null) DB.settings.garage.dailyPrice=50;
+  if(DB.settings.garage.monthlyPrice==null) DB.settings.garage.monthlyPrice=800;
+  if(DB.settings.deliveryPrice==null) DB.settings.deliveryPrice=0;
+  if(DB.settings.discLimitPct==null) DB.settings.discLimitPct=0;
   DB.purchases.forEach(function(p){if(!p.cat) p.cat='buy'});
   DB.users.forEach(function(u){
     if(u.password){u.pass=hashPass(u.password);delete u.password}
@@ -1264,7 +1270,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){if(fbOn()) fbSignOut();CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-17';
+var APP_VER='2026.12.22-18';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
