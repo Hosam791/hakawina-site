@@ -1262,7 +1262,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){if(fbOn()) fbSignOut();CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-7';
+var APP_VER='2026.12.22-8';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -4405,11 +4405,15 @@ function opsDailyTotals(rows){
   return t;
 }
 function opsMonthRows(year){
-  var out=[];
-  for(var i=1;i<=12;i++){
+  var out=[], cur=today().slice(0,7), last=12;
+  if(String(year)===cur.slice(0,4)) last=Number(cur.slice(5,7));
+  for(var i=1;i<=last;i++){
     var m=year+'-'+pad(i);
     var ps=periodStats(m+'-01',monthEndOf(m+'-01'));
-    out.push({month:m,count:ps.count,rev:ps.rev,cash:ps.cash,buys:ps.buys,exps:ps.exps,sal:ps.sal,net:ps.net});
+    var active=(num(ps.count)||num(ps.rev)||num(ps.cash)||num(ps.buys)||num(ps.exps))?1:0;
+    var sal=active?num(ps.sal):0;   /* المرتب الشهري بيتحسب في الشهور اللي فيها شغل بس */
+    out.push({month:m,count:ps.count,rev:ps.rev,cash:ps.cash,buys:ps.buys,exps:ps.exps,sal:sal,
+      net:r2(num(ps.rev)-num(ps.buys)-num(ps.exps)-sal)});
   }
   return out;
 }
