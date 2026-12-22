@@ -257,6 +257,21 @@ white-space:normal;line-height:1.35}
 .syncbar.warn{background:rgba(245,181,68,.14);color:#f6cf90}
 .syncbar.ok{background:rgba(61,220,151,.12);color:#9ef0c4}
 .syncbar.bad{background:rgba(251,125,125,.16);color:#ffc4c4}
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:12px}
+.stable{width:100%;border-collapse:collapse;font-size:12.5px;min-width:660px}
+.stable th,.stable td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.stable thead th{background:var(--card2);font-weight:800;font-size:11.5px;color:var(--muted)}
+.stable tfoot td{background:var(--card2);font-weight:800;border-top:2px solid var(--line)}
+.stable tbody tr:last-child td{border-bottom:0}
+@media print{.tablewrap{overflow:visible;border:0}.stable{min-width:0;font-size:10px}}
+.sheetcards{display:none}
+.shcard{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:9px;background:var(--card2)}
+.shcard .shname{font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.shcard .shrow{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0;border-bottom:1px dashed var(--line)}
+.shcard .shrow:last-child{border-bottom:0}
+.shcard .shrow b{font-weight:800;white-space:nowrap}
+@media(max-width:560px){.sheetcards{display:block}.tablewrap{display:none}}
+@media print{.sheetcards{display:none}}
 .iconbtn.warnb{background:var(--amber-soft);border-color:var(--amber);color:var(--amber)}
 .iconbtn:disabled{opacity:.6}
 .prow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -698,11 +713,13 @@ function askPass(o){
   });
 }
 function verifyMgrPass(pw){
+  if(fbOn()) return false; /* في وضع Firebase التأكيد من السيرفر عبر fbReauth */
   if(!pw) return false;
   var hp=hashPass(String(pw));
   return DB.users.some(function(u){return u.role==='manager'&&u.active!==false&&u.pass===hp});
 }
 function needMgrPass(o){
+  if(fbOn()) return fbNeedMgrPass(o);
   return askPass(o).then(function(pw){
     if(pw===null) return false;
     if(!verifyMgrPass(pw)){ toast('كلمة السر غلط','bad'); return false }
@@ -730,7 +747,7 @@ function persist(){
     DB.meta.pending=!!DB.meta.dirty;
   }
   try{localStorage.setItem(KEY,JSON.stringify(DB));MEM=false}catch(e){MEM=true}
-  try{syncAfterChange()}catch(e){}
+  if(fbOn()){ try{fbPersist()}catch(e){} } else { try{syncAfterChange()}catch(e){} }
 }
 
 /* ---------- المزامنة: شيت جوجل + Apps Script (أوفلاين-فرست) ---------- */
@@ -794,6 +811,7 @@ function syncAgo(iso){
   return 'من '+Math.round(s/86400)+' يوم';
 }
 function syncState(){
+  if(fbOn()){ var f=fbState(); if(f) return f; }
   if(!syncOn()) return {k:'off',t:'المزامنة مش مفعّلة — البيانات على الجهاز ده بس',c:'warn'};
   if(SYNC.busy) return {k:'busy',t:'⟳ بيزامن…',c:'warn'};
   if(!syncNet()) return {k:'offline',t:'📴 أوفلاين — شغال عادي، وهيتزامن أول ما النت يرجع',c:'warn'};
@@ -1217,6 +1235,7 @@ function loadDB(){try{var raw=localStorage.getItem(KEY);DB=raw?JSON.parse(raw):n
   if(!DB.log) DB.log=[];
   if(!DB.attendance) DB.attendance=[];
   if(!DB.payroll) DB.payroll=[];
+  if(!DB.advances) DB.advances=[];
   DB.users.forEach(function(u){if(u.salary==null) u.salary=0});
   DB.customers.forEach(function(c){if(c.balance==null) c.balance=0;if(!c.balanceLog) c.balanceLog=[]});
   DB.orders.forEach(function(o){if(!o.fulfillment) o.fulfillment='pickup';if(o.deliveryFee==null) o.deliveryFee=0});
@@ -1240,10 +1259,10 @@ function setSession(u){CUR=u;try{sessionStorage.setItem(SKEY,u.id)}catch(e){}}
 function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(e){}
   if(id){var u=DB.users.find(function(x){return x.id===id});if(u&&u.active!==false){CUR=u;return true}}
   return false}
-function logout(){CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
+function logout(){if(fbOn()) fbSignOut();CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-5';
+var APP_VER='2026.12.22-6';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -1315,7 +1334,7 @@ function svcLabel(o){return (o.items||[]).map(function(i){return i.serviceName})
 function findOrder(id){return DB.orders.find(function(o){return o.id===id})}
 function findCustomer(id){return DB.customers.find(function(c){return c.id===id})}
 function activeServices(){return DB.services.filter(function(s){return s.active!==false})}
-function nextNo(){DB.counter=num(DB.counter)+1;return String(DB.counter)}
+function nextNo(){ if(fbOn()) return fbNextNo(); DB.counter=num(DB.counter)+1;return String(DB.counter)}
 var MONTHS=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 function monthPickerHTML(id,val,title){
   return '<div class="mpick"><div class="mpick-t">'+esc(title||'الشهر')+'</div>'+
@@ -1533,7 +1552,7 @@ function navOn(k){
   if(k===r) return true;
   if(k==='orders'&&['order','edit','invoice','label'].indexOf(r)>-1) return true;
   if(k==='customers'&&['customer','customerform','statement'].indexOf(r)>-1) return true;
-  if(k==='more'&&['more','audit','logs','staff','settings','services','report','purchases','salaries','sync'].indexOf(r)>-1) return true;
+  if(k==='more'&&['more','audit','logs','staff','settings','services','report','purchases','salaries','sync','sheet','advances'].indexOf(r)>-1) return true;
   return false;
 }
 function route(){var h=(location.hash||'').replace(/^#\/?/,'');var a=h.split('/');return {p:a[0]||'dashboard',id:a[1]||''}}
@@ -1595,6 +1614,19 @@ var AFTER={};
 function bindLogin(){
   $('#loginForm').addEventListener('submit',function(e){
     e.preventDefault();
+    if(fbOn()){
+      var er0=$('#loginErr'); er0.classList.add('hidden');
+      fbSignIn($('#lu').value, $('#lp').value, function(err){
+        if(err){
+          var msg=/no_profile/.test(String(err.message))?'الحساب مش متسجل في النظام':'اسم المستخدم أو كلمة السر غلط';
+          if(/network|unavailable|offline/i.test(String(err.code||err.message))) msg='مفيش اتصال — جرّب تاني';
+          er0.textContent=msg; er0.classList.remove('hidden'); return;
+        }
+        $('#lp').value=''; logAct('login',CUR.name,'دخول للنظام'); persist();
+        go('dashboard'); render(); toast('أهلاً '+CUR.name,'ok');
+      });
+      return;
+    }
     var u=$('#lu').value.trim().toLowerCase(), p=$('#lp').value;
     var hp=hashPass(p);
     var user=DB.users.find(function(x){return String(x.username).toLowerCase()===u&&x.pass===hp&&x.active!==false});
@@ -2796,7 +2828,7 @@ VIEWS.emp=function(id){
 };
 
 /* ---------- salaries & attendance ---------- */
-var SMONTH='';
+var SMONTH='', SHSORT='name', AMONTH='';
 function attIn(uid2,m){
   return (DB.attendance||[]).filter(function(a){return a.userId===uid2&&String(a.date).slice(0,7)===m})
     .sort(function(a,b){return String(a.date)<String(b.date)?1:-1});
@@ -2810,6 +2842,9 @@ VIEWS.salaries=function(){
   var dayRows=payrollIn(mFrom,mTo,'daily'), monRows=payrollIn(mFrom,mTo,'monthly');
   var dayTotal=r2(dayRows.reduce(function(s2,p){return s2+num(p.amount)},0));
   return '<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">الرواتب والحضور</h2></div>'+
+  '<div class="seg no-print" style="margin-bottom:10px">'+
+    '<button type="button" data-act="goSalaries" class="on">الرواتب</button>'+
+    '<button type="button" data-act="goSheet">كشف الموظفين</button></div>'+
   '<div style="margin-bottom:10px">'+monthPickerHTML('s',SMONTH,'الرواتب والحضور لشهر')+'</div>'+
   '<div class="card"><div class="stat-line"><span>عدد الموظفين</span><b>'+emps.length+'</b></div>'+
     '<div class="stat-line"><span>رواتب شهرية (المرتب الثابت)</span><b style="color:var(--mint)">'+money(total)+'</b></div>'+
@@ -2833,6 +2868,10 @@ VIEWS.salaries=function(){
       (paidDay>0?'<div class="stat-line"><span>اتقبض (يومي)</span><b style="color:var(--gold)">'+money(paidDay)+'</b></div>':'')+
       '<div class="stat-line"><span>إجمالي اللي اتقبض الشهر ده</span><b>'+money(r2(paidMon+paidDay))+'</b></div>'+
       '<div class="stat-line"><span><b>المتبقي من الراتب</b></span><b style="color:'+(leftSal>0?'var(--amber)':'var(--mint)')+'">'+money(leftSal)+'</b></div>'+
+      '<div class="stat-line"><span>سلف مخصومة الشهر</span><b>'+money(advDeductedInMonth(u.id,SMONTH))+'</b></div>'+
+      '<div class="stat-line"><span><b>الصافي بعد السلف</b></span><b style="color:var(--mint)">'+money(salDueAfterAdv(u,SMONTH))+'</b></div>'+
+      '<div class="stat-line"><span>سلف متبقية (كل المدة)</span><b style="color:'+(advLeftTotal(u.id)>0?'var(--amber)':'var(--mint)')+'">'+money(advLeftTotal(u.id))+'</b></div>'+
+      '<button class="btn ghost sm block no-print" type="button" data-act="openAdvances" data-id="'+u.id+'" style="margin-top:8px">💸 سلف '+esc(u.name)+'</button>'+
       payFormHTML(u)+
       '<div class="btn-row" style="margin-top:10px">'+
       '<button class="btn sm '+(todayDone?'ghost':'green')+'" type="button" data-act="markAtt" data-id="'+u.id+'" data-st="present">✅ حضور النهاردة</button>'+
@@ -2997,6 +3036,9 @@ function auditChecks(){
   garageArr().forEach(function(g){(g.payments||[]).forEach(function(p){
     var d=dayOf(p.at); if(d>=m+'-01'&&d<=t) gPay=r2(gPay+num(p.amount))})});
   rows.push({k:'إيراد الجراج (الشهر)',exp:gPay,got:garageCashIn(m+'-01',t),note:'مجموع المدفوع على العربيات — منفصل عن المغسلة'});
+  var advIssues=advAuditIssues();
+  rows.push({k:'السلف: المخصوم ≤ أصل السلفة، وخصم الشهر ≤ راتب الشهر',exp:0,got:advIssues.length,
+    note:advIssues.length?advIssues.slice(0,3).join(' · '):'كل السلف المخصومة متطابقة'});
   var logBad=(DB.log||[]).filter(function(l){return !l.at||!/^\d{4}-\d{2}-\d{2}T/.test(l.at)||!l.by});
   rows.push({k:'كل سطر في السجل فيه تاريخ وساعة واسم',exp:0,got:logBad.length,note:logBad.length?logBad.length+' سطر ناقص':'كل الحركات مسجلة بالاسم والوقت'});
   return rows.map(function(r){
@@ -3824,6 +3866,494 @@ function refreshSafe(){
 }
 ACT.refreshSafe=function(){ refreshSafe() };
 
+/* ============================================================================
+   طبقة Firestore — مغسلة أنوش
+   بتتسطّب جوّه index.html ورا مفتاح واحد:  BACKEND='firebase'
+   (المفتاح ده هو اللي بيرجع النظام للتخزين المحلي في أي لحظة: BACKEND='local')
+
+   فكرة التسطيب: مش بنلمس الشاشات ولا الحسابات. بنستبدل 4 حاجات بس:
+   1) التحميل:   loadDB()  →  fbBoot()   (بعد تحميل النسخة المحلية ككاش فوري)
+   2) الحفظ:     persist() →  fbPersist() (بنكتب الفروق بس، في batch)
+   3) الدخول:    bindLogin → fbSignIn / fbSignOut
+   4) الأرقام:   nextNo()  →  أرقام محجوزة من العدّاد بـtransaction (بلوك 20)
+
+   وبنلفّ verifyMgrPass في وضع Firebase لأن كلمة سر المدير بتتأكد من Firebase
+   نفسه (reauthenticate) مش من hash محلي.
+   ========================================================================== */
+var BACKEND = 'local'; /* 'local' | 'firebase' */
+var FB_VER = '10.12.2';
+var FB_SHOP = 'anoush';
+var FB_COLS = ['users', 'services', 'customers', 'orders', 'purchases', 'attendance', 'payroll', 'garage', 'log'];
+var FB_BLOCK = 20;
+var FB = {
+  cfg: null, m: null, app: null, auth: null, db: null, user: null, profile: null,
+  unsub: [], ready: false, snap: {}, block: { next: 0, left: 0 }, writing: 0,
+  lastErr: '', online: true, primed: false, pendingWrites: 0
+};
+function fbOn() { return BACKEND === 'firebase'; }
+function fbEmail(u) { return String(u || '').trim().toLowerCase() + '@anoush.local'; }
+function fbCol(col) { return 'shops/' + FB_SHOP + '/' + col; }
+function fbSig(o) { try { return JSON.stringify(o); } catch (e) { return ''; } }
+
+/* ---------- تحميل SDK ---------- */
+function fbLoadSDK(cb) {
+  if (FB.m) return cb(null);
+  var base = 'https://www.gstatic.com/firebasejs/' + FB_VER + '/';
+  Promise.all([
+    import(base + 'firebase-app.js'),
+    import(base + 'firebase-auth.js'),
+    import(base + 'firebase-firestore.js')
+  ]).then(function (m) { FB.m = { app: m[0], auth: m[1], fs: m[2] }; cb(null) })
+    .catch(function (e) { cb(e); });
+}
+
+function fbInit(cb) {
+  fbLoadSDK(function (err) {
+    if (err) { FB.lastErr = 'مش قادر يحمّل مكتبة Firebase'; return cb(err); }
+    if (FB.ready) return cb(null);
+    try {
+      var fs = FB.m.fs;
+      FB.app = FB.m.app.initializeApp(FB.cfg);
+      FB.auth = FB.m.auth.getAuth(FB.app);
+      FB.db = fs.initializeFirestore(FB.app, {
+        localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() })
+      });
+      FB.ready = true;
+      cb(null);
+    } catch (e) { FB.lastErr = String(e && e.message || e); cb(e); }
+  });
+}
+
+/* ---------- الدخول ---------- */
+function fbSignIn(username, password, cb) {
+  fbInit(function (err) {
+    if (err) return cb(err);
+    FB.m.auth.signInWithEmailAndPassword(FB.auth, fbEmail(username), password)
+      .then(function (cred) { FB.user = cred.user; fbProfile(cred.user.uid, cb); })
+      .catch(function (e) { cb(e); });
+  });
+}
+function fbProfile(uid, cb) {
+  FB.m.fs.getDoc(FB.m.fs.doc(FB.db, fbCol('users') + '/' + uid)).then(function (s) {
+    if (!s.exists()) return cb(new Error('no_profile'));
+    FB.profile = s.data();
+    if (FB.profile.active === false) return cb(new Error('inactive'));
+    CUR = { id: uid, name: FB.profile.name, username: FB.profile.username, role: FB.profile.role, active: true };
+    cb(null);
+  }).catch(cb);
+}
+function fbSignOut() {
+  try { FB.unsub.forEach(function (u) { try { u(); } catch (e) {} }); FB.unsub = []; } catch (e) {}
+  FB.user = null; FB.profile = null; FB.snap = {};
+  try { FB.m.auth.signOut(FB.auth); } catch (e) {}
+}
+/* إعادة تأكيد كلمة سر المدير من Firebase نفسه (مش من hash محلي) */
+function fbReauth(pw) {
+  return new Promise(function (resolve) {
+    if (!FB.user) return resolve(false);
+    var cred = FB.m.auth.EmailAuthProvider.credential(fbEmail(CUR && CUR.username || ''), String(pw || ''));
+    FB.m.auth.reauthenticateWithCredential(FB.user, cred)
+      .then(function () { resolve(true) })
+      .catch(function () { resolve(false) });
+  });
+}
+
+/* ---------- الاشتراك اللحظي ---------- */
+function fbSubscribe() {
+  var fs = FB.m.fs;
+  FB_COLS.forEach(function (col) {
+    var q = fs.collection(FB.db, fbCol(col));
+    FB.unsub.push(fs.onSnapshot(q, function (snap) {
+      var arr = [];
+      snap.forEach(function (d) { var o = d.data(); o.id = o.id || d.id; arr.push(o); });
+      if (col === 'log') {
+        arr.sort(function (a, b) { return String(a.at) < String(b.at) ? -1 : 1; });
+        if (arr.length > 800) arr = arr.slice(arr.length - 800);
+      }
+      DB[col] = arr;
+      FB.snap[col] = fbSnapOf(arr);
+      FB.pendingWrites = snap.metadata.hasPendingWrites ? 1 : 0;
+      fbTouch();
+    }, function (e) { FB.lastErr = String(e && e.code || e); fbTouch(); }));
+  });
+  /* بيانات المحل الظاهرة + الإعدادات الكاملة (المدير بس) + العدّاد */
+  ['public/shop', 'settings/shop', 'meta/counter'].forEach(function (p) {
+    FB.unsub.push(fs.onSnapshot(fs.doc(FB.db, 'shops/' + FB_SHOP + '/' + p), function (s) {
+      if (!s.exists()) return;
+      var d = s.data();
+      if (p === 'public/shop') { DB.settings = DB.settings || {}; ['shopName', 'shopPhone', 'shopAddress', 'footer', 'discLimitPct'].forEach(function (k) { if (d[k] !== undefined) DB.settings[k] = d[k]; }); }
+      if (p === 'settings/shop') { DB.settings = DB.settings || {}; Object.keys(d).forEach(function (k) { DB.settings[k] = d[k]; }); }
+      if (p === 'meta/counter') DB.counter = Math.max(num(DB.counter), num(d.value));
+      fbTouch();
+    }, function () {}));
+  });
+  FB.primed = true;
+}
+function fbTouch() {
+  try { syncBadge(); } catch (e) {}
+  if (typeof syncCanRender === 'function' && syncCanRender()) { try { render(); } catch (e) {} }
+  else SYNC.deferred = true;
+}
+
+/* ---------- الكتابة: الفروق بس ---------- */
+function fbSnapOf(arr) { var m = {}; (arr || []).forEach(function (r) { if (r && r.id) m[r.id] = fbSig(r); }); return m; }
+function fbDiff() {
+  var out = { set: {}, del: {} };
+  FB_COLS.forEach(function (col) {
+    var prev = FB.snap[col] || {}, cur = fbSnapOf(DB[col] || []), changed = [];
+    Object.keys(cur).forEach(function (id) { if (prev[id] !== cur[id]) changed.push(id); });
+    var gone = Object.keys(prev).filter(function (id) { return !cur[id]; });
+    if (changed.length) out.set[col] = changed;
+    if (gone.length) out.del[col] = gone;
+    FB.snap[col] = cur;
+  });
+  return out;
+}
+function fbPersist() {
+  if (!FB.ready || !FB.user) return;
+  var fs = FB.m.fs, diff = fbDiff();
+  var ops = [];
+  FB_COLS.forEach(function (col) {
+    (diff.set[col] || []).forEach(function (id) {
+      var rec = (DB[col] || []).filter(function (r) { return r && r.id === id })[0];
+      if (rec) ops.push({ kind: 'set', path: fbCol(col) + '/' + id, data: rec });
+    });
+    (diff.del[col] || []).forEach(function (id) { ops.push({ kind: 'del', path: fbCol(col) + '/' + id }); });
+  });
+  /* بيانات المحل: الظاهرة للكل + الإعدادات الكاملة (لو مدير) */
+  var st = DB.settings || {};
+  ops.push({ kind: 'set', path: 'shops/' + FB_SHOP + '/public/shop', merge: true, data: {
+    shopName: st.shopName || 'مغسلة أنوش', shopPhone: st.shopPhone || '', shopAddress: st.shopAddress || '',
+    footer: st.footer || '', discLimitPct: num(st.discLimitPct) || 10, version: num(DB.version) || 6
+  } });
+  if (CUR && CUR.role === 'manager') {
+    ops.push({ kind: 'set', path: 'shops/' + FB_SHOP + '/settings/shop', merge: true, data: {
+      garage: st.garage || {}, theme: st.theme || 'light', footer: st.footer || ''
+    } });
+  }
+  /* batch بأقصى 450 عملية */
+  var i = 0;
+  while (i < ops.length) {
+    var batch = fs.writeBatch(FB.db), n = 0;
+    for (; i < ops.length && n < 450; i++, n++) {
+      var o = ops[i], ref = fs.doc(FB.db, o.path);
+      if (o.kind === 'del') batch.delete(ref);
+      else if (o.merge) batch.set(ref, o.data, { merge: true });
+      else batch.set(ref, o.data);
+    }
+    FB.writing++;
+    batch.commit().then(function () { FB.writing--; fbTouch(); })
+      .catch(function (e) { FB.writing--; FB.lastErr = fbErrText(e); fbTouch(); });
+  }
+}
+function fbErrText(e) {
+  var c = String(e && (e.code || e.message) || e);
+  if (/permission-denied/.test(c)) return 'مش مسموح بالعملية دي';
+  if (/unavailable|offline/.test(c)) return 'مفيش اتصال';
+  if (/failed-precondition/.test(c)) return 'البيانات مش متزامنة';
+  return c;
+}
+
+/* ---------- أرقام الطلبات: بلوك محجوز بـtransaction ---------- */
+function fbReserveBlock(cb) {
+  if (!FB.ready || !FB.user) return cb && cb();
+  var fs = FB.m.fs, ref = fs.doc(FB.db, 'shops/' + FB_SHOP + '/meta/counter');
+  fs.runTransaction(FB.db, function (tx) {
+    return tx.get(ref).then(function (s) {
+      var cur = s.exists() ? num(s.data().value) : 1000;
+      var next = cur + FB_BLOCK;
+      tx.set(ref, { value: next }, { merge: true });
+      return cur;
+    });
+  }).then(function (start) {
+    FB.block.next = start + 1; FB.block.left = FB_BLOCK;
+    if (cb) cb(null);
+  }).catch(function (e) { FB.lastErr = fbErrText(e); if (cb) cb(e); });
+}
+function fbNextNo() {
+  if (FB.block.left <= 0) {
+    /* لو البلوك خلص ومقدرناش نحجز، منخليش الرقم يتكرر: نستخدم الأعلى المحلي */
+    DB.counter = Math.max(num(DB.counter), FB.block.next || 0) + 1;
+    fbReserveBlock();
+    return String(DB.counter);
+  }
+  FB.block.left--;
+  var no = FB.block.next++;
+  if (FB.block.left === 3) fbReserveBlock();
+  DB.counter = Math.max(num(DB.counter), no);
+  return String(no);
+}
+
+/* تأكيد كلمة سر المدير في وضع Firebase (من السيرفر) */
+function fbNeedMgrPass(o){
+  o=o||{};
+  return askPass(o).then(function(pw){
+    if(pw===null) return false;
+    return fbReauth(pw).then(function(okp){
+      if(!okp){ toast('كلمة السر غلط','bad'); return false; }
+      return true;
+    });
+  });
+}
+
+/* ---------- التشغيل ---------- */
+function fbBoot() {
+  fbInit(function (err) {
+    if (err) { toast('مش قادر أوصل للسيرفر — شغال على نسخة الجهاز', 'bad'); return; }
+    FB.m.auth.onAuthStateChanged(FB.auth, function (u) {
+      if (!u) { FB.user = null; CUR = null; render(); return; }
+      FB.user = u;
+      fbProfile(u.uid, function (e) {
+        if (e) { toast('الحساب مش متاح', 'bad'); fbSignOut(); CUR = null; render(); return; }
+        fbSubscribe();
+        fbReserveBlock();
+        go('dashboard'); render(); syncBadge();
+      });
+    });
+  });
+}
+/* مؤشر الحالة في وضع Firebase */
+function fbState() {
+  if (!fbOn()) return null;
+  if (!FB.ready || !FB.user) return { k: 'off', t: '' };
+  if (!navigator.onLine) return { k: 'offline', t: '📴 أوفلاين — شغال من نسخة الجهاز، وهيتزامن أول ما النت يرجع', c: 'warn' };
+  if (FB.lastErr) return { k: 'error', t: '⚠️ ' + FB.lastErr, c: 'bad' };
+  if (FB.writing > 0 || FB.pendingWrites) return { k: 'busy', t: '⟳ بيزامن…', c: 'warn' };
+  return { k: 'ok', t: '✅ متزامن لحظيًا بين الأجهزة', c: 'ok' };
+}
+
+/* ================= كشف الموظفين + نظام السلفة ================= */
+/* السلفة: {id,userId,amount,date,note,by,at,alloc:[{month:'YYYY-MM',amount,at,by}]}
+   المتبقي من السلفة = المبلغ − مجموع المخصوم، ويفضل ظاهر لحد ما يتخصم كله. */
+
+function advancesOf(uid2){return (DB.advances||[]).filter(function(a){return a.userId===uid2})}
+function advAmount(a){return r2(num(a&&a.amount))}
+function advDeducted(a){return r2(((a&&a.alloc)||[]).reduce(function(s2,x){return r2(s2+num(x.amount))},0))}
+function advLeft(a){return r2(Math.max(0,advAmount(a)-advDeducted(a)))}
+function advDeductedInMonth(uid2,m){
+  var t=0;advancesOf(uid2).forEach(function(a){((a&&a.alloc)||[]).forEach(function(x){if(x.month===m) t=r2(t+num(x.amount))})});return t;
+}
+function advLeftTotal(uid2){return r2(advancesOf(uid2).reduce(function(s2,a){return r2(s2+advLeft(a))},0))}
+function advTakenInMonth(uid2,m){return r2(advancesOf(uid2).filter(function(a){return String(a.date||'').slice(0,7)===m}).reduce(function(s2,a){return r2(s2+advAmount(a))},0))}
+function salDueAfterAdv(u,m){return r2(Math.max(0,r2(num(salForMonth(u,m))-advDeductedInMonth(u.id,m))))}
+
+/* ---------- أرقام الكشف ---------- */
+function sheetRows(m){
+  var emps=DB.users.filter(function(u){return u.active!==false&&u.role!=='manager'});
+  var from=m+'-01', to=m+'-'+pad(new Date(+m.slice(0,4),+m.slice(5,7),0).getDate());
+  return emps.map(function(u){
+    var att=attIn(u.id,m);
+    var present=att.filter(function(a){return a.status==='present'}).length;
+    var absent=att.filter(function(a){return a.status==='absent'}).length;
+    var sal=r2(num(salForMonth(u,m)));
+    var adv=advDeductedInMonth(u.id,m);
+    var due=r2(Math.max(0,r2(sal-adv)));
+    var paidM=r2(payrollIn(from,to,'monthly').filter(function(p){return p.userId===u.id}).reduce(function(a,p){return r2(a+num(p.amount))},0));
+    var paidD=r2(payrollIn(from,to,'daily').filter(function(p){return p.userId===u.id}).reduce(function(a,p){return r2(a+num(p.amount))},0));
+    var paid=r2(paidM+paidD);
+    var left=r2(Math.max(0,r2(due-paid)));
+    var daysInMonth=new Date(+m.slice(0,4),+m.slice(5,7),0).getDate();
+    var isThisMonth=(m===today().slice(0,7));
+    var elapsed=isThisMonth?num(today().slice(8,10)):daysInMonth;
+    var unrecorded=Math.max(0,r2(elapsed-present-absent));
+    return {u:u,name:u.name,role:(u.role==='manager'?'مدير':'موظف'),sal:sal,adv:adv,due:due,paid:paid,left:left,
+      present:present,absent:absent,unrecorded:unrecorded,advLeft:advLeftTotal(u.id),advTaken:advTakenInMonth(u.id,m)};
+  });
+}
+function sheetTotals(rows){
+  var t={sal:0,adv:0,due:0,paid:0,left:0,present:0,absent:0,unrecorded:0,advLeft:0,advTaken:0};
+  rows.forEach(function(r){Object.keys(t).forEach(function(k){t[k]=r2(t[k]+num(r[k]))})});
+  return t;
+}
+
+/* ---------- كشف الموظفين ---------- */
+VIEWS.sheet=function(){
+  if(!isMgr()) return denied();
+  if(!SMONTH) SMONTH=today().slice(0,7);
+  var rows=sheetRows(SMONTH);
+  if(SHSORT==='left') rows=rows.slice().sort(function(a,b){return b.left-a.left});
+  else if(SHSORT==='due') rows=rows.slice().sort(function(a,b){return b.due-a.due});
+  else rows=rows.slice().sort(function(a,b){return String(a.name)<String(b.name)?-1:1});
+  var t=sheetTotals(rows);
+  var head='<tr><th>الاسم</th><th>الدور</th><th>المستحق</th><th>سلف مخصومة</th><th>الصافي المستحق</th><th>اتقبض</th><th>المتبقي</th><th>حضور</th><th>غياب</th><th>مش مسجل</th><th>سلف متبقية</th></tr>';
+  var body=rows.map(function(r){
+    return '<tr>'+
+      '<td><b>'+esc(r.name)+'</b></td>'+
+      '<td>'+esc(r.role)+'</td>'+
+      '<td>'+money(r.sal)+'</td>'+
+      '<td>'+money(r.adv)+'</td>'+
+      '<td>'+money(r.due)+'</td>'+
+      '<td style="color:var(--mint)">'+money(r.paid)+'</td>'+
+      '<td style="color:'+(r.left>0?'var(--amber)':'var(--mint)')+';font-weight:800">'+money(r.left)+'</td>'+
+      '<td>'+r.present+'</td><td>'+r.absent+'</td><td class="muted">'+r.unrecorded+'</td>'+
+      '<td>'+money(r.advLeft)+'</td>'+
+    '</tr>';
+  }).join('');
+  var foot='<tr class="tot"><td><b>الإجمالي</b></td><td>'+rows.length+' موظف</td><td><b>'+money(t.sal)+'</b></td><td><b>'+money(t.adv)+'</b></td>'+
+    '<td><b>'+money(t.due)+'</b></td><td><b>'+money(t.paid)+'</b></td><td><b>'+money(t.left)+'</b></td>'+
+    '<td><b>'+t.present+'</b></td><td><b>'+t.absent+'</b></td><td><b>'+t.unrecorded+'</b></td><td><b>'+money(t.advLeft)+'</b></td></tr>';
+  return '<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">كشف الموظفين</h2></div>'+
+    '<div class="seg no-print" style="margin-bottom:10px">'+
+      '<button type="button" data-act="goSalaries" class="'+(route().p==='salaries'?'on':'')+'">الرواتب</button>'+
+      '<button type="button" data-act="goSheet" class="'+(route().p==='sheet'?'on':'')+'">كشف الموظفين</button></div>'+
+    '<div style="margin-bottom:10px">'+monthPickerHTML('s',SMONTH,'كشف شهر')+'</div>'+
+    '<div class="card"><div class="row no-print" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">'+
+      '<select id="shSort" style="flex:1;min-width:130px">'+
+        '<option value="name" '+(SHSORT==='name'?'selected':'')+'>ترتيب: الاسم</option>'+
+        '<option value="left" '+(SHSORT==='left'?'selected':'')+'>ترتيب: المتبقي</option>'+
+        '<option value="due" '+(SHSORT==='due'?'selected':'')+'>ترتيب: المستحق</option>'+
+      '</select>'+
+      '<button class="btn ghost sm" type="button" data-act="sheetCsv">⬇️ CSV</button>'+
+      '<button class="btn ghost sm" type="button" data-act="printSheet">🖨️ طباعة</button></div>'+
+      '<div class="sheetcards">'+rows.map(function(r){
+        return '<div class="shcard"><div class="shname"><span>'+esc(r.name)+'</span><span class="pill">'+esc(r.role)+'</span></div>'+
+          '<div class="shrow"><span>المستحق</span><b>'+money(r.sal)+'</b></div>'+
+          '<div class="shrow"><span>سلف مخصومة</span><b>'+money(r.adv)+'</b></div>'+
+          '<div class="shrow"><span>الصافي المستحق</span><b>'+money(r.due)+'</b></div>'+
+          '<div class="shrow"><span>اتقبض</span><b style="color:var(--mint)">'+money(r.paid)+'</b></div>'+
+          '<div class="shrow"><span>المتبقي</span><b style="color:'+(r.left>0?'var(--amber)':'var(--mint)')+'">'+money(r.left)+'</b></div>'+
+          '<div class="shrow"><span>حضور / غياب / مش مسجل</span><b>'+r.present+' · '+r.absent+' · '+r.unrecorded+'</b></div>'+
+          '<div class="shrow"><span>سلف متبقية</span><b>'+money(r.advLeft)+'</b></div></div>';
+      }).join('')+
+      '<div class="shcard" style="border-color:var(--brand);background:var(--brand-soft)">'+
+        '<div class="shname"><span>الإجمالي</span><span class="pill">'+rows.length+' موظف</span></div>'+
+        '<div class="shrow"><span>المستحق</span><b>'+money(t.sal)+'</b></div>'+
+        '<div class="shrow"><span>سلف مخصومة</span><b>'+money(t.adv)+'</b></div>'+
+        '<div class="shrow"><span>الصافي المستحق</span><b>'+money(t.due)+'</b></div>'+
+        '<div class="shrow"><span>اتقبض</span><b>'+money(t.paid)+'</b></div>'+
+        '<div class="shrow"><span>المتبقي</span><b>'+money(t.left)+'</b></div>'+
+        '<div class="shrow"><span>حضور / غياب / مش مسجل</span><b>'+t.present+' · '+t.absent+' · '+t.unrecorded+'</b></div></div>'+
+      '</div>'+
+      '<div class="tablewrap"><table class="stable"><thead>'+head+'</thead><tbody>'+body+'</tbody><tfoot>'+foot+'</tfoot></table></div>'+
+      '<div class="tiny muted" style="margin-top:8px">«مش مسجل» = أيام عدّت من الشهر ومحدهاش سجل حضور ولا غياب. الأرقام كلها من التسجيل الفعلي.</div>'+
+    '</div>';
+};
+AFTER.sheet=function(){
+  var s=$('#shSort'); if(s) s.addEventListener('change',function(){SHSORT=s.value;render()});
+};
+
+/* ---------- سلف موظف ---------- */
+VIEWS.advances=function(uid2){
+  if(!isMgr()) return denied();
+  var u=DB.users.find(function(x){return x.id===uid2});
+  if(!u) return '<div class="card">الموظف مش موجود</div>';
+  if(!AMONTH) AMONTH=today().slice(0,7);
+  var list=advancesOf(u.id).sort(function(a,b){return String(a.date)<String(b.date)?1:-1});
+  var tot=r2(list.reduce(function(s2,a){return r2(s2+advAmount(a))},0));
+  var ded=r2(list.reduce(function(s2,a){return r2(s2+advDeducted(a))},0));
+  var left=r2(Math.max(0,r2(tot-ded)));
+  return '<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">سلف '+esc(u.name)+'</h2></div>'+
+    '<div class="card"><div class="stat-line"><span>إجمالي السلف</span><b>'+money(tot)+'</b></div>'+
+      '<div class="stat-line"><span>اتخصم منها</span><b style="color:var(--mint)">'+money(ded)+'</b></div>'+
+      '<div class="stat-line"><span><b>المتبقي من السلف</b></span><b style="color:'+(left>0?'var(--amber)':'var(--mint)')+'">'+money(left)+'</b></div></div>'+
+    '<div class="card"><div class="card-h"><h3>سلفة جديدة</h3></div>'+
+      '<div class="grid2"><div class="field"><label>المبلغ</label><input id="advAmt" type="number" min="0" step="10" inputmode="decimal" placeholder="0"></div>'+
+      '<div class="field"><label>التاريخ</label><input id="advDate" value="'+today()+'"></div></div>'+
+      '<div class="field"><label>ملاحظة</label><input id="advNote" placeholder="سبب السلفة (اختياري)"></div>'+
+      '<button class="btn primary block" type="button" data-act="advAdd" data-id="'+u.id+'">تسجيل السلفة</button></div>'+
+    (list.length?list.map(function(a){
+      var al=(a.alloc||[]).slice().sort(function(x,y){return String(x.month)<String(y.month)?-1:1});
+      return '<div class="card"><div class="card-h"><h3>'+money(advAmount(a))+'</h3><span class="pill">'+fmtDate(a.date)+'</span></div>'+
+        (a.note?'<div class="tiny muted" style="margin-bottom:6px">'+esc(a.note)+'</div>':'')+
+        '<div class="stat-line"><span>اتخصم</span><b style="color:var(--mint)">'+money(advDeducted(a))+'</b></div>'+
+        '<div class="stat-line"><span>المتبقي منها</span><b style="color:'+(advLeft(a)>0?'var(--amber)':'var(--mint)')+'">'+money(advLeft(a))+'</b></div>'+
+        (al.length?'<div style="margin-top:6px">'+al.map(function(x){
+          return '<div class="stat-line"><span>خصم '+monthLabel(x.month)+'</span><b>'+money(x.amount)+
+            ' <button class="btn xs danger no-print" type="button" data-act="advUnalloc" data-id="'+a.id+'" data-st="'+x.month+'">حذف</button></b></div>';
+        }).join('')+'</div>':'')+
+        (advLeft(a)>0?'<div class="row no-print" style="gap:6px;margin-top:8px;align-items:flex-end">'+
+          '<div class="field" style="flex:1;margin:0"><label>تخصم في شهر</label><input id="am-'+a.id+'" value="'+AMONTH+'" placeholder="2026-12"></div>'+
+          '<div class="field" style="flex:1;margin:0"><label>المبلغ</label><input id="aa-'+a.id+'" type="number" min="0" step="10" value="'+advLeft(a)+'"></div>'+
+          '<button class="btn sm primary" type="button" data-act="advAlloc" data-id="'+a.id+'">خصم</button></div>':'')+
+        '<div class="btn-row no-print" style="margin-top:8px"><button class="btn sm danger" type="button" data-act="advDel" data-id="'+a.id+'">حذف السلفة</button></div>'+
+      '</div>';
+    }).join(''):'<div class="card"><div class="tiny muted">مفيش سلف مسجلة للموظف ده.</div></div>')+
+    '<div class="tiny muted center" style="margin:14px 0">السلفة مش مصروف ومش إيراد — بتتخصم من مستحق الشهر بس.</div>';
+};
+
+/* ---------- أفعال ---------- */
+ACT.goSalaries=function(){go('salaries');render()};
+ACT.goSheet=function(){go('sheet');render()};
+ACT.openAdvances=function(id){go('advances/'+id);render()};
+ACT.advAdd=function(id){
+  if(!isMgr()) return denyMgr();
+  var u=DB.users.find(function(x){return x.id===id}); if(!u) return;
+  var amt=r2(num(($('#advAmt')||{}).value));
+  var d=parseDMY(($('#advDate')||{}).value,today());
+  var note=(($('#advNote')||{}).value||'').trim();
+  if(!(amt>0)) return toast('اكتب مبلغ السلفة','bad');
+  if(!d) return toast('التاريخ مش مظبوط','bad');
+  DB.advances=DB.advances||[];
+  DB.advances.push({id:uid('adv'),userId:u.id,amount:amt,date:d,note:note,by:(CUR&&CUR.name)||'',at:nowISO(),alloc:[]});
+  logAct('adv.add',u.name,'سلفة '+money(amt)+' — '+fmtDate(d));
+  persist();toast('اتسجلت السلفة','ok');render();
+};
+ACT.advDel=function(id){
+  if(!isMgr()) return denyMgr();
+  var a=(DB.advances||[]).find(function(x){return x.id===id}); if(!a) return;
+  var u=DB.users.find(function(x){return x.id===a.userId});
+  needMgrPass({title:'حذف سلفة',body:'حذف سلفة '+money(advAmount(a))+' — مش هترجع.',danger:true,ok:'حذف'}).then(function(okp){
+    if(!okp) return;
+    DB.advances=DB.advances.filter(function(x){return x.id!==id});
+    logAct('adv.del',(u&&u.name)||'','حذف سلفة '+money(advAmount(a)));
+    persist();toast('اتحذفت','ok');render();
+  });
+};
+ACT.advAlloc=function(id){
+  if(!isMgr()) return denyMgr();
+  var a=(DB.advances||[]).find(function(x){return x.id===id}); if(!a) return;
+  var m=String((($('#am-'+id)||{}).value)||'').trim();
+  var v=r2(num(($('#aa-'+id)||{}).value));
+  if(!/^\d{4}-\d{2}$/.test(m)) return toast('اكتب الشهر بالشكل 2026-12','bad');
+  if(!(v>0)) return toast('اكتب مبلغ الخصم','bad');
+  if(v>advLeft(a)+0.001) return toast('المبلغ أكبر من المتبقي من السلفة','bad');
+  var u=DB.users.find(function(x){return x.id===a.userId});
+  var due=r2(num(salForMonth(u,m)));
+  var already=advDeductedInMonth(a.userId,m);
+  if(r2(already+v)>due+0.001) return toast('الخصم أكبر من راتب الشهر ('+money(due)+')','bad');
+  a.alloc=a.alloc||[];
+  a.alloc.push({month:m,amount:v,at:nowISO(),by:(CUR&&CUR.name)||''});
+  logAct('adv.alloc',(u&&u.name)||'','خصم '+money(v)+' من سلفة — شهر '+monthLabel(m));
+  persist();toast('اتخصمت من '+monthLabel(m),'ok');render();
+};
+ACT.advUnalloc=function(id,el){
+  if(!isMgr()) return denyMgr();
+  var m=el&&el.getAttribute?el.getAttribute('data-st'):'';
+  var a=(DB.advances||[]).find(function(x){return x.id===id}); if(!a||!m) return;
+  needMgrPass({title:'حذف خصم سلفة',body:'هيرجّع المبلغ للمتبقي من السلفة ويطلع من خصم الشهر.',ok:'حذف'}).then(function(okp){
+    if(!okp) return;
+    var i=-1;a.alloc.forEach(function(x,ix){if(x.month===m) i=ix});
+    if(i>-1) a.alloc.splice(i,1);
+    logAct('adv.unalloc','','إلغاء خصم سلفة شهر '+monthLabel(m));
+    persist();toast('اتشال الخصم','ok');render();
+  });
+};
+ACT.printSheet=function(){window.print()};
+ACT.sheetCsv=function(){
+  if(!isMgr()) return denyMgr();
+  var rows=sheetRows(SMONTH), t=sheetTotals(rows);
+  var lines=['الاسم,الدور,المستحق,سلف مخصومة,الصافي المستحق,اتقبض,المتبقي,حضور,غياب,مش مسجل,سلف متبقية'];
+  rows.forEach(function(r){lines.push([r.name,r.role,r.sal,r.adv,r.due,r.paid,r.left,r.present,r.absent,r.unrecorded,r.advLeft].join(','))});
+  lines.push(['الإجمالي',rows.length+' موظف',t.sal,t.adv,t.due,t.paid,t.left,t.present,t.absent,t.unrecorded,t.advLeft].join(','));
+  downloadFile('كشف-الموظفين-'+SMONTH+'.csv','\uFEFF'+lines.join('\r\n'));
+  logAct('sheet.csv','كشف الموظفين','شهر '+monthLabel(SMONTH));
+  persist();
+};
+/* تدقيق: السلف */
+function advAuditIssues(){
+  var out=[];
+  (DB.advances||[]).forEach(function(a){
+    if(advDeducted(a)>advAmount(a)+0.001) out.push('سلفة أكبر خصم من أصلها — '+money(advAmount(a)));
+  });
+  DB.users.filter(function(u){return u.role!=='manager'&&u.active!==false}).forEach(function(u){
+    var months={};(DB.advances||[]).forEach(function(a){if(a.userId===u.id)(a.alloc||[]).forEach(function(x){months[x.month]=r2(num(months[x.month])+num(x.amount))})});
+    Object.keys(months).forEach(function(m){
+      if(months[m]>r2(num(salForMonth(u,m)))+0.001) out.push('خصم سلف أكبر من راتب '+u.name+' في '+monthLabel(m));
+    });
+  });
+  return out;
+}
+
 /* ---------- شاشة المزامنة ---------- */
 VIEWS.sync=function(){
   var st=syncState(), m=isMgr(), on=syncOn(), dc=syncDirtyCount();
@@ -3921,6 +4451,7 @@ function boot(){
   loadDB();
   applyTheme();
   syncInit();
+  if(fbOn()) fbBoot();
   bindLogin();
   setLogos();
   var ls=$('#loginShop'); if(ls) ls.textContent=(DB.settings&&DB.settings.shopName)||'مغسلة أنوش';
