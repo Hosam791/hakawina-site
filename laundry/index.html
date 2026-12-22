@@ -1236,7 +1236,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-3';
+var APP_VER='2026.12.22-4';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -3802,7 +3802,7 @@ function refreshSafe(){
         ok:'تمام'});
       return;
     }
-    if(pending) return ask('فيه تعديلات لسه ما اترفعتش',
+    if(pending&&syncOn()) return ask('فيه تعديلات لسه ما اترفعتش',
       'التعديلات محفوظة على الجهاز وهتترفع لوحدها أول ما المزامنة ترجع — مش هتضيع. تعمل تحديث دلوقتي؟');
     if(rp==='new'||rp==='edit') return ask('في بيانات في الشاشة دي',
       'لو عملت تحديث، اللي مكتوب في الشاشة دي من غير حفظ هيضيع. تعمل تحديث؟');
