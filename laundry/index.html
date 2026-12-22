@@ -1262,7 +1262,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){if(fbOn()) fbSignOut();CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-6';
+var APP_VER='2026.12.22-7';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -1552,7 +1552,7 @@ function navOn(k){
   if(k===r) return true;
   if(k==='orders'&&['order','edit','invoice','label'].indexOf(r)>-1) return true;
   if(k==='customers'&&['customer','customerform','statement'].indexOf(r)>-1) return true;
-  if(k==='more'&&['more','audit','logs','staff','settings','services','report','purchases','salaries','sync','sheet','advances'].indexOf(r)>-1) return true;
+  if(k==='more'&&['more','audit','logs','staff','settings','services','report','purchases','salaries','sync','sheet','advances','ops'].indexOf(r)>-1) return true;
   return false;
 }
 function route(){var h=(location.hash||'').replace(/^#\/?/,'');var a=h.split('/');return {p:a[0]||'dashboard',id:a[1]||''}}
@@ -2110,7 +2110,7 @@ function waStatusLine(o){
   var s=o.status;
   if(s==='delivered') return 'تم تسليم الطلب — شكراً لتعاملكم ✅';
   if(s==='ready') return 'تم الانتهاء من الغسيل — طلبك جاهز للاستلام ✅';
-  if(s==='ironing') return 'تم الانتهاء من الغسيل — جاري العصر والتنشيف';
+  if(s==='ironing') return 'طلبك في مرحلة العصر والتنشيف 🌀';
   if(s==='washing') return 'طلبك تحت الغسيل';
   return 'استلمنا طلبك — هيبدأ الغسيل في أقرب وقت';
 }
@@ -2752,6 +2752,25 @@ function purchRow(p){
     '<button class="btn xs ghost no-print" type="button" data-act="editPurchase" data-id="'+p.id+'">تعديل</button>'+
     '<button class="btn xs danger no-print" type="button" data-act="delPurchase" data-id="'+p.id+'">حذف</button></div>';
 }
+/* آخر سعر لكل خامة من عمليات الشراء نفسها — مفيش سعر ثابت مفترض */
+function matLastPrices(){
+  var map={};
+  (DB.purchases||[]).forEach(function(p){
+    if(p.cat==='exp') return;
+    var n=String(p.name||'').trim(); if(!n) return;
+    var row=map[n]||(map[n]={name:n,items:[]});
+    row.items.push(p);
+  });
+  var out=[];
+  Object.keys(map).forEach(function(n){
+    var it=map[n].items.slice().sort(function(a,b){return String(a.date)<String(b.date)?1:-1});
+    var last=it[0], prev=it[1]||null;
+    out.push({name:n,lastPrice:r2(num(last.price)),lastDate:last.date,prevPrice:prev?r2(num(prev.price)):null,
+      prevDate:prev?prev.date:null,count:it.length,delta:prev?r2(num(last.price)-num(prev.price)):0});
+  });
+  out.sort(function(a,b){return String(a.name)<String(b.name)?-1:1});
+  return out;
+}
 VIEWS.purchases=function(){
   if(!isMgr()) return denied();
   if(!PMONTH) PMONTH=today().slice(0,7);
@@ -2777,6 +2796,19 @@ VIEWS.purchases=function(){
   '<div class="card"><div class="card-h"><h3>🏪 مصاريف التشغيل</h3><span class="pill">'+money(te)+'</span></div>'+
     '<div class="tiny muted" style="margin-bottom:6px">كهرباء، مياه، إيجار، وأي مصاريف ثابتة بتتسجل بنفس الطريقة.</div>'+
     (exps.length?exps.map(purchRow).join(''):'<div class="empty" style="padding:16px"><span class="big">🏪</span>مفيش مصاريف مسجلة الشهر ده</div>')+'</div>'+
+  '<div class="card"><div class="card-h"><h3>📈 آخر سعر لكل خامة</h3><span class="tiny muted">من عمليات الشراء نفسها</span></div>'+
+    (function(){
+      var mp=matLastPrices();
+      if(!mp.length) return '<div class="tiny muted">لسه مفيش مشتريات مسجلة.</div>';
+      return mp.map(function(r){
+        var d=r.delta;
+        var col=d>0?'var(--red)':(d<0?'var(--mint)':'var(--muted)');
+        return '<div class="stat-line"><span>'+esc(r.name)+
+          (r.prevPrice!=null?'<div class="tiny muted">قبل كده '+money(r.prevPrice)+' · '+fmtDate(r.prevDate)+'</div>':'<div class="tiny muted">أول عملية شراء مسجلة</div>')+
+          '</span><b style="text-align:left">'+money(r.lastPrice)+
+          '<div class="tiny" style="color:'+col+'">'+fmtDate(r.lastDate)+(r.prevPrice!=null?(' · '+(d>0?'+':'')+money(d)):'')+'</div></b></div>';
+      }).join('');
+    })()+'</div>'+
   '<div class="totalbar" style="margin-top:12px"><div><div style="font-weight:800">إجمالي الشهر</div>'+
     '<div class="tiny" style="color:var(--brand-d);opacity:.8">مشتريات + مصاريف تشغيل</div></div>'+
     '<span class="tv" style="white-space:nowrap">'+money(tb+te)+'</span></div>';
@@ -2828,7 +2860,7 @@ VIEWS.emp=function(id){
 };
 
 /* ---------- salaries & attendance ---------- */
-var SMONTH='', SHSORT='name', AMONTH='';
+var SMONTH='', SHSORT='name', AMONTH='', OPSMODE='day', OPSYEAR='';
 function attIn(uid2,m){
   return (DB.attendance||[]).filter(function(a){return a.userId===uid2&&String(a.date).slice(0,7)===m})
     .sort(function(a,b){return String(a.date)<String(b.date)?1:-1});
@@ -3086,6 +3118,7 @@ VIEWS.more=function(){
     '<div class="stat-line"><span>إصدار النظام</span><b dir="ltr">'+esc(APP_VER)+'</b></div>'+
     '<button class="btn sm ghost block" type="button" data-act="reloadFresh" style="margin-top:8px">🔄 تحديث للنُسخة الأخيرة</button>'+
     '<a class="stat-line" href="#/salaries"><span>💰 الرواتب والحضور</span><b>›</b></a>'+
+    '<a class="stat-line" href="#/ops"><span>📅 شيت العمليات (يومي / شهري)</span><b>›</b></a>'+
     '<a class="stat-line" href="#/report"><span>📊 التقارير</span><b>›</b></a>'+
     '<a class="stat-line" href="#/settings"><span>🏪 بيانات المحل والفاتورة</span><b>›</b></a>'+
     '<a class="stat-line" href="#/audit"><span>🔍 تدقيق الحسابات</span><b>›</b></a>'+
@@ -4353,6 +4386,137 @@ function advAuditIssues(){
   });
   return out;
 }
+
+/* ================= شيت العمليات: يومي وشهري ================= */
+function opsDailyRows(m){
+  var days=new Date(+m.slice(0,4),+m.slice(5,7),0).getDate();
+  var out=[];
+  for(var d=1;d<=days;d++){
+    var day=m+'-'+pad(d);
+    var ps=periodStats(day,day);
+    out.push({day:day,dow:new Date(day+'T12:00:00').toLocaleDateString('ar-EG',{weekday:'short'}),count:ps.count,rev:ps.rev,cash:ps.cash,
+      buys:ps.buys,exps:ps.exps,net:ps.netPre});
+  }
+  return out;
+}
+function opsDailyTotals(rows){
+  var t={count:0,rev:0,cash:0,buys:0,exps:0,net:0};
+  rows.forEach(function(r){['count','rev','cash','buys','exps','net'].forEach(function(k){t[k]=r2(t[k]+num(r[k]))})});
+  return t;
+}
+function opsMonthRows(year){
+  var out=[];
+  for(var i=1;i<=12;i++){
+    var m=year+'-'+pad(i);
+    var ps=periodStats(m+'-01',monthEndOf(m+'-01'));
+    out.push({month:m,count:ps.count,rev:ps.rev,cash:ps.cash,buys:ps.buys,exps:ps.exps,sal:ps.sal,net:ps.net});
+  }
+  return out;
+}
+function opsMonthTotals(rows){
+  var t={count:0,rev:0,cash:0,buys:0,exps:0,sal:0,net:0};
+  rows.forEach(function(r){['count','rev','cash','buys','exps','sal','net'].forEach(function(k){t[k]=r2(t[k]+num(r[k]))})});
+  return t;
+}
+VIEWS.ops=function(){
+  if(!isMgr()) return denied();
+  if(!SMONTH) SMONTH=today().slice(0,7);
+  if(!OPSYEAR) OPSYEAR=today().slice(0,4);
+  var daily=OPSMODE!=='month';
+  var h='<div class="row" style="margin-bottom:10px"><h2 style="font-size:18px;font-weight:800">شيت العمليات</h2></div>';
+  h+='<div class="seg no-print" style="margin-bottom:10px">'+
+    '<button type="button" data-act="opsMode" data-id="day" class="'+(daily?'on':'')+'">يومي</button>'+
+    '<button type="button" data-act="opsMode" data-id="month" class="'+(daily?'':'on')+'">شهري</button></div>';
+  if(daily){
+    var rows=opsDailyRows(SMONTH), t=opsDailyTotals(rows);
+    h+='<div style="margin-bottom:10px">'+monthPickerHTML('s',SMONTH,'شيت شهر')+'</div>';
+    h+='<div class="card"><div class="row no-print" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">'+
+      '<button class="btn ghost sm" type="button" data-act="opsCsv">⬇️ CSV</button>'+
+      '<button class="btn ghost sm" type="button" data-act="printPage">🖨️ طباعة</button></div>'+
+      '<div class="sheetcards">'+rows.filter(function(r){return r.count||r.rev||r.buys||r.exps}).map(function(r){
+        return '<div class="shcard"><div class="shname"><span>'+esc(r.dow)+' '+fmtDate(r.day)+'</span><span class="pill">'+r.count+' طلب</span></div>'+
+          '<div class="shrow"><span>الإيراد الفعلي</span><b>'+money(r.rev)+'</b></div>'+
+          '<div class="shrow"><span>كاش داخل</span><b>'+money(r.cash)+'</b></div>'+
+          '<div class="shrow"><span>خامات</span><b>'+money(r.buys)+'</b></div>'+
+          '<div class="shrow"><span>مصاريف</span><b>'+money(r.exps)+'</b></div>'+
+          '<div class="shrow"><span>صافي اليوم</span><b style="color:'+(r.net<0?'var(--red)':'var(--mint)')+'">'+money(r.net)+'</b></div></div>';
+      }).join('')+(rows.some(function(r){return !(r.count||r.rev||r.buys||r.exps)})?'<div class="tiny muted center" style="margin:8px 0">الأيام اللي مش ظاهرة هنا مفيش فيها حركة.</div>':'')+
+        '<div class="shcard" style="border-color:var(--brand);background:var(--brand-soft)">'+
+        '<div class="shname"><span>إجمالي الشهر</span><span class="pill">'+t.count+' طلب</span></div>'+
+        '<div class="shrow"><span>الإيراد الفعلي</span><b>'+money(t.rev)+'</b></div>'+
+        '<div class="shrow"><span>كاش داخل</span><b>'+money(t.cash)+'</b></div>'+
+        '<div class="shrow"><span>خامات</span><b>'+money(t.buys)+'</b></div>'+
+        '<div class="shrow"><span>مصاريف</span><b>'+money(t.exps)+'</b></div>'+
+        '<div class="shrow"><span>صافي (قبل المرتب الشهري)</span><b>'+money(t.net)+'</b></div></div>'+
+      '</div>'+
+      '<div class="tablewrap"><table class="stable"><thead><tr><th>اليوم</th><th>طلبات</th><th>إيراد فعلي</th><th>كاش داخل</th><th>خامات</th><th>مصاريف</th><th>صافي اليوم</th></tr></thead><tbody>'+
+        rows.map(function(r){
+          return '<tr><td>'+esc(r.dow)+' '+fmtDate(r.day)+'</td><td>'+r.count+'</td><td>'+money(r.rev)+'</td><td>'+money(r.cash)+'</td>'+
+            '<td>'+money(r.buys)+'</td><td>'+money(r.exps)+'</td><td style="font-weight:800;color:'+(r.net<0?'var(--red)':'var(--mint)')+'">'+money(r.net)+'</td></tr>';
+        }).join('')+'</tbody><tfoot><tr><td><b>الإجمالي</b></td><td><b>'+t.count+'</b></td><td><b>'+money(t.rev)+'</b></td><td><b>'+money(t.cash)+'</b></td>'+
+        '<td><b>'+money(t.buys)+'</b></td><td><b>'+money(t.exps)+'</b></td><td><b>'+money(t.net)+'</b></td></tr></tfoot></table></div>'+
+      '<div class="tiny muted" style="margin-top:8px">صافي اليوم = الإيراد الفعلي − خامات − مصاريف − الرواتب اليومية. المرتب الشهري بيتحسب في الشيت الشهري (زي صافي الشهر في الرئيسية بالحرف).</div>'+
+    '</div>';
+  }else{
+    var mrows=opsMonthRows(OPSYEAR), mt=opsMonthTotals(mrows);
+    h+='<div class="card" style="margin-bottom:10px"><div class="row" style="align-items:center;gap:8px">'+
+      '<button class="btn sm ghost" type="button" data-act="opsYear" data-id="-1">‹</button>'+
+      '<div class="grow center" style="font-weight:800">سنة '+OPSYEAR+'</div>'+
+      '<button class="btn sm ghost" type="button" data-act="opsYear" data-id="1">›</button></div></div>';
+    h+='<div class="card"><div class="row no-print" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">'+
+      '<button class="btn ghost sm" type="button" data-act="opsCsv">⬇️ CSV</button>'+
+      '<button class="btn ghost sm" type="button" data-act="printPage">🖨️ طباعة</button></div>'+
+      '<div class="sheetcards">'+mrows.map(function(r){
+        return '<div class="shcard"><div class="shname"><span>'+esc(monthLabel(r.month))+'</span><span class="pill">'+r.count+' طلب</span></div>'+
+          '<div class="shrow"><span>الإيراد الفعلي</span><b>'+money(r.rev)+'</b></div>'+
+          '<div class="shrow"><span>كاش داخل</span><b>'+money(r.cash)+'</b></div>'+
+          '<div class="shrow"><span>خامات + مصاريف</span><b>'+money(r2(r.buys+r.exps))+'</b></div>'+
+          '<div class="shrow"><span>مرتبات</span><b>'+money(r.sal)+'</b></div>'+
+          '<div class="shrow"><span>صافي الشهر</span><b style="color:'+(r.net<0?'var(--red)':'var(--mint)')+'">'+money(r.net)+'</b></div></div>';
+      }).join('')+
+        '<div class="shcard" style="border-color:var(--brand);background:var(--brand-soft)">'+
+        '<div class="shname"><span>إجمالي '+OPSYEAR+'</span><span class="pill">'+mt.count+' طلب</span></div>'+
+        '<div class="shrow"><span>الإيراد الفعلي</span><b>'+money(mt.rev)+'</b></div>'+
+        '<div class="shrow"><span>كاش داخل</span><b>'+money(mt.cash)+'</b></div>'+
+        '<div class="shrow"><span>خامات</span><b>'+money(mt.buys)+'</b></div>'+
+        '<div class="shrow"><span>مصاريف</span><b>'+money(mt.exps)+'</b></div>'+
+        '<div class="shrow"><span>مرتبات</span><b>'+money(mt.sal)+'</b></div>'+
+        '<div class="shrow"><span>الصافي</span><b>'+money(mt.net)+'</b></div></div>'+
+      '</div>'+
+      '<div class="tablewrap"><table class="stable"><thead><tr><th>الشهر</th><th>طلبات</th><th>إيراد فعلي</th><th>كاش داخل</th><th>خامات</th><th>مصاريف</th><th>مرتبات</th><th>الصافي</th></tr></thead><tbody>'+
+        mrows.map(function(r){
+          return '<tr><td>'+esc(monthLabel(r.month))+'</td><td>'+r.count+'</td><td>'+money(r.rev)+'</td><td>'+money(r.cash)+'</td>'+
+            '<td>'+money(r.buys)+'</td><td>'+money(r.exps)+'</td><td>'+money(r.sal)+'</td>'+
+            '<td style="font-weight:800;color:'+(r.net<0?'var(--red)':'var(--mint)')+'">'+money(r.net)+'</td></tr>';
+        }).join('')+'</tbody><tfoot><tr><td><b>الإجمالي</b></td><td><b>'+mt.count+'</b></td><td><b>'+money(mt.rev)+'</b></td><td><b>'+money(mt.cash)+'</b></td>'+
+        '<td><b>'+money(mt.buys)+'</b></td><td><b>'+money(mt.exps)+'</b></td><td><b>'+money(mt.sal)+'</b></td><td><b>'+money(mt.net)+'</b></td></tr></tfoot></table></div>'+
+      '<div class="tiny muted" style="margin-top:8px">الصافي هنا = الإيراد الفعلي − خامات − مصاريف − مرتبات (نفس رقم «صافي ربح الشهر» في الرئيسية والتقرير).</div>'+
+    '</div>';
+  }
+  return h;
+};
+ACT.opsMode=function(v){OPSMODE=(v==='month')?'month':'day';render()};
+ACT.opsYear=function(d){OPSYEAR=String(num(OPSYEAR)+num(d));render()};
+ACT.opsCsv=function(){
+  if(!isMgr()) return denyMgr();
+  var lines=[],name='';
+  if(OPSMODE!=='month'){
+    var rows=opsDailyRows(SMONTH), t=opsDailyTotals(rows);
+    name='شيت-يومي-'+SMONTH;
+    lines.push('اليوم,طلبات,إيراد فعلي,كاش داخل,خامات,مصاريف,صافي اليوم');
+    rows.forEach(function(r){lines.push([r.day,r.count,r.rev,r.cash,r.buys,r.exps,r.net].join(','))});
+    lines.push(['الإجمالي',t.count,t.rev,t.cash,t.buys,t.exps,t.net].join(','));
+  }else{
+    var mr=opsMonthRows(OPSYEAR), mt=opsMonthTotals(mr);
+    name='شيت-شهري-'+OPSYEAR;
+    lines.push('الشهر,طلبات,إيراد فعلي,كاش داخل,خامات,مصاريف,مرتبات,الصافي');
+    mr.forEach(function(r){lines.push([r.month,r.count,r.rev,r.cash,r.buys,r.exps,r.sal,r.net].join(','))});
+    lines.push(['الإجمالي',mt.count,mt.rev,mt.cash,mt.buys,mt.exps,mt.sal,mt.net].join(','));
+  }
+  downloadFile(name+'.csv','\uFEFF'+lines.join('\r\n'));
+  logAct('ops.csv','شيت العمليات',name);
+  persist();
+};
 
 /* ---------- شاشة المزامنة ---------- */
 VIEWS.sync=function(){
