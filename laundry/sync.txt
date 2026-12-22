@@ -1,7 +1,10 @@
 /**
- * مغسلة أنوش — خدمة المزامنة على Google Sheets (النسخة ٢)
+ * مغسلة أنوش — خدمة المزامنة على Google Sheets (النسخة ٣)
  *
- * إزاي تستخدمه:
+ * ⚠️ دي نسخة تجريبية: أي حد معاه لينك الـ/exec يقدر يقرا ويكتب البيانات.
+ *    متستخدمهاش مع بيانات عملاء حقيقية.
+ *
+ * إزاي تستخدمها:
  * ١) افتح شيت جوجل جديد في حسابك (سيب اسمه أي حاجة، مثلاً «مزامنة المغسلة»).
  * ٢) من القائمة: Extensions ← Apps Script.
  * ٣) امسح الكود اللي موجود والصق الكود ده كله.
@@ -9,13 +12,35 @@
  *    - Execute as: Me
  *    - Who has access: Anyone
  * ٥) اضغط Deploy ← Authorize access ← اختار حسابك ← Allow.
- * ٦) انسخ لينك الـ Web app (بينتهي بـ /exec) وابعته.
+ * ٦) انسخ لينك الـ Web app (بينتهي بـ /exec) وحطه في التطبيق: المزيد ← المزامنة.
  *
  * مفيش أي حاجة مدفوعة، والشيت في درايفك انت بس.
+ * مفيش كلمة سر مكتوبة هنا: المفتاح بيتحسب من لينك الـ/exec نفسه (اتنين لازم يبقوا نفس اللينك).
+ * النسخة الاحتياطية بتشتغل لوحدها كل يوم ٣ الفجر، وبتشيل آخر ٧ نسخ في فولدر «نسخ مغسلة أنوش».
  */
-var SECRET = 'anoosh-2ca68f9e21cf3c9661ad994f7ddd8140';
 var SHEET_NAME = 'sync';
-var CHUNK = 40000; /* خلية الشيت بتستحمل ٥٠ ألف حرف بالكتير — بنقسم على ٤٠ ألف */
+var LOG_NAME = 'log';
+var BACKUP_FOLDER = 'نسخ مغسلة أنوش';
+var CHUNK = 40000;        /* خلية الشيت بتستحمل ٥٠ ألف حرف بالكتير */
+var MAX_BYTES = 2000000;  /* أقصى حجم للطلب */
+var MAX_LOG = 20;
+
+function normUrl_(u) {
+  return String(u || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, '');
+}
+
+function key_() {
+  var u = '';
+  try { u = ScriptApp.getService().getUrl() || ''; } catch (e) {}
+  return 'k' + sha_(normUrl_(u)).slice(0, 32);
+}
+
+function sha_(s) {
+  var b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(s) + '|anoosh-sync-v2', Utilities.Charset.UTF_8);
+  var out = '';
+  for (var i = 0; i < b.length; i++) out += ('0' + (b[i] & 0xff).toString(16)).slice(-2);
+  return out;
+}
 
 function sheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -25,6 +50,32 @@ function sheet_() {
     sh.getRange('A1:B1').setValues([['key', 'value']]);
   }
   return sh;
+}
+
+function log_(kind, info) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sh = ss.getSheetByName(LOG_NAME);
+    if (!sh) {
+      sh = ss.insertSheet(LOG_NAME);
+      sh.getRange('A1:C1').setValues([['الوقت', 'العملية', 'تفاصيل']]);
+      sh.setFrozenRows(1);
+    }
+    sh.insertRowBefore(2);
+    sh.getRange(2, 1, 1, 3).setValues([[new Date(), String(kind || ''), String(info || '').slice(0, 200)]]);
+    var last = sh.getLastRow();
+    if (last > MAX_LOG + 1) sh.deleteRows(MAX_LOG + 2, last - MAX_LOG - 1);
+  } catch (e) {}
+}
+
+function logPull_() {
+  try {
+    var p = PropertiesService.getScriptProperties();
+    var last = Number(p.getProperty('lastPullLog') || 0);
+    if (Date.now() - last < 600000) return;
+    p.setProperty('lastPullLog', String(Date.now()));
+    log_('pull', 'قراءة');
+  } catch (e) {}
 }
 
 function readStore_() {
@@ -74,49 +125,107 @@ function parseData_(st) {
   try { return st.__data ? JSON.parse(st.__data) : null; } catch (e) { return null; }
 }
 
+/* ---------- نسخة احتياطية يومية ---------- */
+function ensureBackupTrigger_() {
+  try {
+    var p = PropertiesService.getScriptProperties();
+    if (p.getProperty('backupTrigger') === '1') return;
+    var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'dailyBackup'; });
+    if (!has) ScriptApp.newTrigger('dailyBackup').timeBased().everyDays(1).atHour(3).create();
+    p.setProperty('backupTrigger', '1');
+  } catch (e) {}
+}
+
+function dailyBackup() {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var tz = Session.getScriptTimeZone();
+    var name = 'نسخة مغسلة أنوش ' + Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH-mm');
+    var it = DriveApp.getFoldersByName(BACKUP_FOLDER);
+    var folder = it.hasNext() ? it.next() : DriveApp.createFolder(BACKUP_FOLDER);
+    DriveApp.getFileById(ss.getId()).makeCopy(name, folder);
+    var files = folder.getFiles(), list = [];
+    while (files.hasNext()) list.push(files.next());
+    list.sort(function (a, b) { return b.getDateCreated().getTime() - a.getDateCreated().getTime(); });
+    for (var i = 7; i < list.length; i++) {
+      try { list[i].setTrashed(true); } catch (e) {}
+    }
+    log_('backup', name);
+    return name;
+  } catch (e) {
+    log_('backup_error', String(e));
+  }
+}
+
+/* ---------- الخدمة ---------- */
 function doGet(e) {
   var cb = '';
   try {
     var p = (e && e.parameter) || {};
     cb = String(p.callback || '').replace(/[^A-Za-z0-9_$.]/g, '');
-    if (String(p.key || '') !== SECRET) return out_({ ok: false, error: 'bad_key' }, cb);
+    if (String(p.key || '') !== key_()) {
+      log_('bad_key', 'GET');
+      return out_({ ok: false, error: 'bad_key' }, cb);
+    }
+    logPull_();
     var st = readStore_();
     return out_({ ok: true, rev: Number(st.rev || 0), at: st.at || '', data: parseData_(st) }, cb);
   } catch (err) {
-    return out_({ ok: false, error: String(err) }, cb);
+    log_('error', 'GET ' + String(err));
+    return out_({ ok: false, error: 'server_error' }, cb);
   }
 }
 
 function doPost(e) {
   var lock = LockService.getScriptLock();
   try {
-    if (!lock.tryLock(25000)) return out_({ ok: false, error: 'busy' });
-    var body = {};
-    var p = (e && e.parameter) || {};
     var raw = (e && e.postData && e.postData.contents) || '';
+    if (raw.length > MAX_BYTES) {
+      log_('too_large', raw.length);
+      return out_({ ok: false, error: 'too_large' });
+    }
+    var body = null;
     try {
       body = JSON.parse(raw);
     } catch (x) {
-      try { body = JSON.parse(p.payload || '{}'); } catch (y) { body = {}; }
+      var pp = (e && e.parameter) || {};
+      try { body = JSON.parse(pp.payload || ''); } catch (y) { body = null; }
     }
-    if (!body || !body.key) body.key = p.key || '';
-    if (!body.action) body.action = p.action || '';
-    if (String(body.key || '') !== SECRET) return out_({ ok: false, error: 'bad_key' });
-
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      log_('bad_request', 'body');
+      return out_({ ok: false, error: 'bad_request' });
+    }
+    if (!lock.tryLock(25000)) return out_({ ok: false, error: 'busy' });
+    if (String(body.key || '') !== key_()) {
+      log_('bad_key', 'POST');
+      return out_({ ok: false, error: 'bad_key' });
+    }
+    var act = String(body.action || '');
+    if (act !== 'push' && act !== 'pull') {
+      log_('bad_request', 'action=' + act.slice(0, 40));
+      return out_({ ok: false, error: 'bad_request' });
+    }
+    if (act === 'push' && (!body.data || typeof body.data !== 'object' || Array.isArray(body.data))) {
+      log_('bad_request', 'data');
+      return out_({ ok: false, error: 'bad_request' });
+    }
     var st = readStore_();
     var cur = Number(st.rev || 0);
-
-    if (body.action === 'push') {
+    if (act === 'push') {
       if (Number(body.rev || 0) !== cur) {
+        log_('conflict', 'rev ' + Number(body.rev || 0) + ' vs ' + cur);
         return out_({ ok: false, error: 'conflict', rev: cur, data: parseData_(st) });
       }
       var next = cur + 1;
-      writeState_(next, body.data || {});
+      writeState_(next, body.data);
+      log_('push', 'rev ' + next + ' · ' + (String(body.dev || '').slice(0, 30)));
+      ensureBackupTrigger_();
       return out_({ ok: true, rev: next });
     }
     return out_({ ok: true, rev: cur, at: st.at || '', data: parseData_(st) });
   } catch (err) {
-    return out_({ ok: false, error: String(err) });
+    log_('error', 'POST ' + String(err));
+    return out_({ ok: false, error: 'server_error' });
   } finally {
     try { lock.releaseLock(); } catch (x2) {}
   }

@@ -744,11 +744,18 @@ var SYNC={
   busy:false,again:false,pending:false,changes:0,tries:0,conflict:0,
   timer:null,lastPull:0,snap:null,deferred:false,log:[]
 };
+function syncNormUrl(u){return String(u||'').trim().split('#')[0].split('?')[0].replace(/\/+$/,'')}
+function syncKeyFromUrl(u){
+  var n=syncNormUrl(u); if(!n) return '';
+  var h=''; try{h=sha256(unescape(encodeURIComponent(n+'|anoosh-sync-v2')))}catch(e){h=''}
+  return h?('k'+h.slice(0,32)):'';
+}
 function syncCfgLoad(){
   try{
     var c=JSON.parse(localStorage.getItem(SYNCCFG_KEY)||'null')||{};
-    SYNC.url=String(c.url||'').trim();SYNC.key=String(c.key||'').trim();SYNC.device=String(c.device||'').trim();
+    SYNC.url=String(c.url||'').trim();SYNC.device=String(c.device||'').trim();
     SYNC.rev=num(c.rev)||0;SYNC.lastSync=String(c.lastSync||'');
+    SYNC.key=syncKeyFromUrl(SYNC.url);
   }catch(e){}
   if(!SYNC.device) SYNC.device=syncAutoName();
   SYNC.on=!!(SYNC.url&&SYNC.key);
@@ -758,7 +765,7 @@ function syncCfgLoad(){
   else SYNC.mode=SYNC.pending?'pending':'idle';
 }
 function syncCfgSave(){
-  try{localStorage.setItem(SYNCCFG_KEY,JSON.stringify({url:SYNC.url,key:SYNC.key,device:SYNC.device,rev:SYNC.rev,lastSync:SYNC.lastSync}))}catch(e){}
+  try{localStorage.setItem(SYNCCFG_KEY,JSON.stringify({url:SYNC.url,device:SYNC.device,rev:SYNC.rev,lastSync:SYNC.lastSync}))}catch(e){}
 }
 function syncAutoName(){
   var ua=(typeof navigator!=='undefined'&&navigator.userAgent)||'';
@@ -766,7 +773,7 @@ function syncAutoName(){
   return n+' '+Math.random().toString(36).slice(2,5).toUpperCase();
 }
 function syncNet(){return typeof navigator==='undefined'||navigator.onLine!==false}
-function syncOn(){return !!(SYNC.url&&SYNC.key)}
+function syncOn(){return !!SYNC.url}
 function syncErrText(e){
   e=String(e||'');
   if(e==='bad_key') return 'كلمة السر مش مطابقة';
@@ -1236,7 +1243,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-4';
+var APP_VER='2026.12.22-5';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -3046,7 +3053,7 @@ VIEWS.more=function(){
   '<div class="card"><div class="card-h"><h3>المزامنة</h3></div>'+
     '<a class="stat-line" href="#/sync"><span>'+esc(syncState().t)+'</span><b>›</b></a>'+
     '<button class="btn ghost sm block" type="button" data-act="refreshSafe" style="margin-top:8px">🔄 احفظ وحدّث الصفحة</button>'+
-    '<div class="tiny muted">'+(syncOn()?'البيانات بتتزامن بين الأجهزة عن طريق شيت المدير.':'البيانات محفوظة على الجهاز ده بس. اضغط للإعداد.')+'</div></div>'+
+    '<div class="tiny muted">'+(syncOn()?'مزامنة تجريبية عن طريق شيت المدير — مش للبيانات الحقيقية.':'البيانات محفوظة على الجهاز ده بس. اضغط للإعداد.')+'</div></div>'+
   (isMgr?'<div class="card"><div class="card-h"><h3>النسخ الاحتياطي</h3></div>'+
     '<div class="tiny muted" style="margin-bottom:9px">البيانات محفوظة على الجهاز ده. نزّل نسخة كل فترة عشان متضيعش.</div>'+
     '<div class="btn-row"><button class="btn ghost sm" type="button" data-act="backup">⬇️ تنزيل نسخة</button>'+
@@ -3821,6 +3828,9 @@ ACT.refreshSafe=function(){ refreshSafe() };
 VIEWS.sync=function(){
   var st=syncState(), m=isMgr(), on=syncOn(), dc=syncDirtyCount();
   var h='<div class="row" style="margin-bottom:12px"><h2 style="font-size:18px;font-weight:800">المزامنة</h2></div>';
+  h+='<div class="card" style="border-color:var(--amber);background:var(--amber-soft)">'+
+    '<div style="font-weight:800;color:var(--amber);margin-bottom:4px">⚠️ نسخة تجريبية للمزامنة</div>'+
+    '<div class="tiny" style="color:var(--text)">متستخدمهاش مع بيانات عملاء حقيقية. البيانات بتتخزن في شيت جوجل بتاع المدير، وأي حد معاه لينك الـ/exec يقدر يقراها ويكتب فيها. اللينك ده زي الباسورد — متشاركوش مع حد بره المحل.</div></div>';
   h+='<div class="card"><div class="card-h"><h3>حالة المزامنة</h3></div>'+
     '<div class="stat-line" style="gap:8px"><span style="flex:none">الوضع</span><b style="white-space:normal;flex:1;min-width:0;text-align:left">'+esc(st.t)+'</b></div>'+
     (SYNC.lastSync?'<div class="stat-line"><span>آخر مزامنة ناجحة</span><b dir="ltr">'+esc(fmtDT(SYNC.lastSync))+'</b></div>':'')+
@@ -3833,9 +3843,8 @@ VIEWS.sync=function(){
     '</div></div>';
   if(m){
     h+='<div class="card"><div class="card-h"><h3>إعداد المزامنة</h3></div>'+
-      '<div class="tiny muted" style="margin-bottom:10px">الرابط وكلمة السر بيجوا من سكربت الشيت اللي المدير نشرها. الصقهم هنا مرة واحدة على كل جهاز.</div>'+
+      '<div class="tiny muted" style="margin-bottom:10px">الصق لينك النشر (/exec) اللي طلع من سكربت الشيت بتاع المدير — مرة واحدة على كل جهاز. اللينك ده زي الباسورد، متشاركوش.</div>'+
       '<div class="field"><label>رابط النشر (/exec)</label><input id="syUrl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" value="'+esc(SYNC.url)+'"></div>'+
-      '<div class="field"><label>كلمة السر</label><input id="syKey" dir="ltr" value="'+esc(SYNC.key)+'"></div>'+
       '<div class="field"><label>اسم الجهاز</label><input id="syDev" value="'+esc(SYNC.device)+'"></div>'+
       '<div class="btn-row"><button class="btn primary sm" type="button" data-act="syncSave">حفظ</button>'+
       '<button class="btn ghost sm" type="button" data-act="syncTest">اختبار الاتصال</button>'+
@@ -3862,28 +3871,26 @@ ACT.syncNow=function(){
 ACT.syncSave=function(){
   if(!isMgr()) return denyMgr();
   var u=(($('#syUrl')||{}).value||'').trim();
-  var k=(($('#syKey')||{}).value||'').trim();
   var d=(($('#syDev')||{}).value||'').trim();
   if(u&&!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_\-]+\/exec/.test(u)) return toast('الرابط لازم يكون رابط /exec من Apps Script','bad');
-  if(u&&!k) return toast('اكتب كلمة السر كمان','bad');
-  var was=SYNC.url+'|'+SYNC.key;
-  SYNC.url=u;SYNC.key=k;SYNC.device=d||syncAutoName();
+  var was=SYNC.url;
+  SYNC.url=u;SYNC.key=syncKeyFromUrl(u);SYNC.device=d||syncAutoName();
   if(!u){
     SYNC.on=false;SYNC.mode='off';syncCfgSave();syncBadge();
     toast('اتوقفت المزامنة','ok');return render();
   }
-  if(was!==u+'|'+k){SYNC.rev=0;SYNC.lastSync=''}
+  if(was!==u){SYNC.rev=0;SYNC.lastSync=''}
   SYNC.on=true;SYNC.mode=syncNet()?'idle':'offline';
   syncCfgSave();syncBadge();toast('اتحفظ','ok');render();
   if(syncNet()) setTimeout(syncRun,300);
 };
 ACT.syncTest=function(){
   if(!isMgr()) return denyMgr();
-  var u=(($('#syUrl')||{}).value||'').trim(), k=(($('#syKey')||{}).value||'').trim();
+  var u=(($('#syUrl')||{}).value||'').trim();
   var out=$('#syOut');
-  if(!u||!k){ if(out) out.textContent='اكتب الرابط وكلمة السر الأول.'; return }
+  if(!u){ if(out) out.textContent='الصق لينك /exec الأول.'; return }
   var su=SYNC.url, sk=SYNC.key;
-  SYNC.url=u;SYNC.key=k;
+  SYNC.url=u;SYNC.key=syncKeyFromUrl(u);
   if(out) out.textContent='بنجرب الاتصال…';
   syncGet(function(err,o){
     SYNC.url=su;SYNC.key=sk;
