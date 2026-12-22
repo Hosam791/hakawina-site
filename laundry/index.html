@@ -1262,7 +1262,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){if(fbOn()) fbSignOut();CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-8';
+var APP_VER='2026.12.22-9';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -3022,8 +3022,8 @@ function auditChecks(){
     if(b.reversal){ revAll=r2(revAll+v); return }
     if(v>0) topAll=r2(topAll+v); else if(v<0) usedAll=r2(usedAll-v);
   })});
-  rows.push({k:'رصيد عملاء غير مستخدم = الشحن − المخصوم + مرتجع الرصيد + دفعات الزيادة',exp:r2(topAll-usedAll+revAll+overAll),got:balLiability(),
-    note:'شحن '+money(topAll)+' − مخصوم '+money(usedAll)+(revAll?(' + مرتجع رصيد '+money(revAll)):'')+(overAll?(' + دفعات زيادة '+money(overAll)):'')});
+  rows.push({k:'رصيد عملاء غير مستخدم = الشحن − المخصوم + فلوس رجعت للعميل + دفعات الزيادة',exp:r2(topAll-usedAll+revAll+overAll),got:balLiability(),
+    note:'شحن '+money(topAll)+' − مخصوم '+money(usedAll)+(revAll?(' + فلوس رجعت للعميل '+money(revAll)):'')+(overAll?(' + دفعات زيادة '+money(overAll)):'')});
   var grossAll=0, discAll=0;
   DB.orders.forEach(function(o){ grossAll=r2(grossAll+orderGross(o)); discAll=r2(discAll+orderDisc(o)) });
   rows.push({k:'إجمالي كل طلب = خدمات + توصيل − خصم',exp:r2(grossAll-discAll),got:r2(DB.orders.reduce(function(a,o){return r2(a+orderTotal(o))},0)),
