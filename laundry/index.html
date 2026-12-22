@@ -733,10 +733,10 @@ function freshDB(){return{version:4,counter:1000,users:[
   {id:'u1',name:'يوسف',username:'admin',pass:hashPass('1234'),role:'manager',active:true,salary:0},
   {id:'u2',name:'محمد',username:'mohamed',pass:hashPass('1234'),role:'employee',active:true,salary:3500}],
   services:[
-  {id:'s1',name:'غسيل سجاد',unit:'متر',active:true},
-  {id:'s2',name:'غسيل عربيات',unit:'عربية',active:true},
-  {id:'s3',name:'غسيل موتوسيكلات',unit:'موتوسيكل',active:true},
-  {id:'s4',name:'غسيل بطاطين',unit:'قطعة',active:true}],
+  {id:'s1',name:'غسيل سجاد',unit:'متر',active:true,price:100},
+  {id:'s2',name:'غسيل عربيات',unit:'عربية',active:true,price:60},
+  {id:'s3',name:'غسيل موتوسيكلات',unit:'موتوسيكل',active:true,price:40},
+  {id:'s4',name:'غسيل بطاطين',unit:'قطعة',active:true,price:50}],
   customers:[],orders:[],purchases:[],log:[],attendance:[],payroll:[],
   settings:{shopName:'مغسلة أنوش',shopPhone:'',shopAddress:'',footer:'شكراً لتعاملكم معنا',garage:{dailyPrice:50,monthlyPrice:800}},garage:[]}}
 function persist(){
@@ -1237,6 +1237,8 @@ function loadDB(){try{var raw=localStorage.getItem(KEY);DB=raw?JSON.parse(raw):n
   if(!DB.payroll) DB.payroll=[];
   if(!DB.advances) DB.advances=[];
   DB.users.forEach(function(u){if(u.salary==null) u.salary=0});
+  var SVCDEF={'غسيل سجاد':100,'غسيل عربيات':60,'غسيل موتوسيكلات':40,'غسيل بطاطين':50};
+  (DB.services||[]).forEach(function(sv){ if(sv.price==null) sv.price=(SVCDEF[String(sv.name||'').trim()]!=null?SVCDEF[String(sv.name||'').trim()]:null) });
   DB.customers.forEach(function(c){if(c.balance==null) c.balance=0;if(!c.balanceLog) c.balanceLog=[]});
   DB.orders.forEach(function(o){if(!o.fulfillment) o.fulfillment='pickup';if(o.deliveryFee==null) o.deliveryFee=0});
   if(!DB.settings) DB.settings={shopName:'مغسلة أنوش',shopPhone:'',shopAddress:'',footer:'شكراً لتعاملكم معنا'};
@@ -1262,7 +1264,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){if(fbOn()) fbSignOut();CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-10';
+var APP_VER='2026.12.22-11';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
@@ -1437,7 +1439,8 @@ function chart7(){
     return '<div class="cbar'+(d===t?' today':'')+'"><div class="v">'+(vals[i2]>0?fmtNum(vals[i2]):'')+'</div>'+
       '<div class="b" style="height:'+h+'%"></div><div class="l">'+esc(wd)+'</div></div>'}).join('')+'</div>';
 }
-var MONEY_ACTS={'order.add':1,'payment.add':1,'purchase.add':1,'expense.add':1,'salary.edit':1,'payroll.add':1,'balance.add':1,'balance.use':1};
+var MONEY_ACTS={'order.add':1,'payment.add':1,'purchase.add':1,'expense.add':1,'salary.edit':1,'payroll.add':1,'balance.add':1,'balance.use':1,
+  'order.discount':1,'order.discount.approve':1,'payment.over':1,'balance.over':1,'balance.over.back':1,'balance.back':1,'balance.over.tocharge':1,'payment.delete':1,'order.customer.change':1};
 function recentOpsHTML(n){
   var rows=(DB.log||[]).filter(function(l){return MONEY_ACTS[l.action]}).map(function(l,i){return {l:l,i:i}}).sort(function(a,b){
     var ta=Date.parse(a.l.at)||0,tb=Date.parse(b.l.at)||0;
@@ -1859,7 +1862,11 @@ function itemRowHTML(it,idx){
     '<button type="button" class="ir-del" data-act="delItem" data-id="'+idx+'" title="حذف">✕</button></div>'+
     '<div class="ir-line"><div><label class="tiny muted unitlbl">الكمية ('+esc(it.unit||'وحدة')+')</label>'+
     '<input class="iq" type="number" min="0" step="0.01" inputmode="decimal" value="'+num(it.qty)+'"></div>'+
-    '<div><label class="tiny muted">سعر الوحدة (ج.م)</label><input class="ip" type="number" min="0" step="0.01" inputmode="decimal" placeholder="السعر" value="'+(num(it.price)>0?num(it.price):'')+'"></div>'+
+    '<div><label class="tiny muted">سعر الوحدة (ج.م)'+(isMgr()?'':' 🔒')+'</label>'+
+    (function(){var sv=DB.services.find(function(x){return x.id===it.serviceId})||{};
+      var pv=(num(it.price)>0?num(it.price):(sv.price!=null?num(sv.price):''));
+      return '<input class="ip" type="number" min="0" step="0.01" inputmode="decimal" placeholder="'+(isMgr()?'السعر':'من الخدمة')+'" value="'+pv+'"'+(isMgr()?'':' readonly tabindex="-1" style="background:#f1f5f9;color:#334155"')+'>'})()+
+    '</div>'+
     '<div></div></div></div>';
 }
 function renderItems(){
@@ -1871,8 +1878,10 @@ function syncItems(){
   if(!rows.length) return;
   FORM.items=rows.map(function(r){
     var sel=r.querySelector('.is'), sv=DB.services.find(function(s){return s.id===sel.value});
+    var pv=num(r.querySelector('.ip').value);
+    if(!isMgr()) pv=num(sv&&sv.price);
     return {serviceId:sel.value,serviceName:sv?sv.name:'خدمة',unit:sv?sv.unit:'',
-      qty:num(r.querySelector('.iq').value),price:num(r.querySelector('.ip').value)};
+      qty:num(r.querySelector('.iq').value),price:pv};
   });
 }
 function formFee(){
@@ -1882,7 +1891,7 @@ function formFee(){
 function formGross(){
   return r2(FORM.items.reduce(function(s,i){return s+r2(num(i.qty)*num(i.price))},0)+formFee());
 }
-function discLimit(){ var v=num((DB.settings||{}).discLimitPct); return (v>0?v:10) }
+function discLimit(){ var v=num((DB.settings||{}).discLimitPct); return (v>0?v:0) }
 function formDisc(){
   var m=($('#fDiscMode')||{}).value||'', v=num(($('#fDiscVal')||{}).value);
   if(!m||!(v>0)) return 0;
@@ -1990,7 +1999,15 @@ function bindForm(){
   }
   sel.addEventListener('change',syncCust);
   var items=$('#items');
-  items.addEventListener('change',function(){syncItems();updateRowUnits();updateTotal()});
+  items.addEventListener('change',function(e){
+    var sel=(e.target&&e.target.classList&&e.target.classList.contains('is'))?e.target:null;
+    if(sel){
+      var sv=DB.services.find(function(x){return x.id===sel.value});
+      var ip=sel.closest('.itemrow').querySelector('.ip');
+      if(ip&&sv&&sv.price!=null) ip.value=String(num(sv.price));
+    }
+    syncItems();updateRowUnits();updateTotal();
+  });
   items.addEventListener('input',function(){syncItems();updateTotal()});
   var fee=$('#fFee');
   if(fee) fee.addEventListener('input',function(){FORM.deliveryFee=num(fee.value);updateTotal()});
@@ -2009,6 +2026,12 @@ AFTER.new=bindForm; AFTER.edit=bindForm;
 
 function saveOrder(){
   syncItems();
+  for(var si=0;si<FORM.items.length;si++){
+    var it0=FORM.items[si], sv0=DB.services.find(function(x){return x.id===it0.serviceId});
+    if(!sv0) return toast('اختار الخدمة الأول','bad');
+    if(!isMgr()) it0.price=num(sv0.price);
+    if(!(num(it0.price)>0)) return toast('الخدمة «'+sv0.name+'» محتاجة سعر، كلّم صاحب المحل','bad');
+  }
   if(FORM.id){
     var o0=findOrder(FORM.id);
     if(o0&&!FORM._pwOk&&(o0.status==='delivered'||(o0.payments||[]).length>0)){
@@ -2066,6 +2089,40 @@ function saveOrder(){
     return toast('المدفوع أكبر من إجمالي الطلب ('+money(grossTotal)+')','bad');
   if(FORM.id){
     var o=findOrder(FORM.id);
+    /* تغيير العميل على طلب عليه فلوس: لازم الرصيد يتنقل مع الطلب، مش يتكرر ولا يضيع */
+    if(String(o.customerId)!==String(cust.id)){
+      var oc=findCustomer(o.customerId);
+      var overMoved=0, balMoved=0;
+      var overAmt=r2(overCredited(o));
+      var balUsed=r2((o.payments||[]).filter(function(p){return p.src==='balance'}).reduce(function(s3,p){return s3+num(p.amount)},0));
+      var paidOn=r2(orderPaid(o));
+      if(balUsed>0 && num(cust.balance)<balUsed-0.001)
+        return toast('الطلب ده اتدفع منه '+money(balUsed)+' من رصيد '+((oc&&oc.name)||'العميل القديم')+'. رصيد '+cust.name+' ('+money(num(cust.balance))+') مش كفاية ينقل عليه — اشحن رصيده الأول أو سيب العميل زي ما هو','bad');
+      if(oc && overAmt>0){
+        oc.balanceLog=(oc.balanceLog||[]).filter(function(b){return b.overOrder!==o.id});
+        oc.balance=r2(num(oc.balance)-overAmt);
+        cust.balanceLog=cust.balanceLog||[];
+        cust.balanceLog.push({at:nowISO(),amount:overAmt,by:CUR.name,over:true,overOrder:o.id,
+          note:'دفعة زيادة — طلب #'+o.no+' (اتنقلت من '+oc.name+')'});
+        cust.balance=r2(num(cust.balance)+overAmt);
+        overMoved=overAmt;
+        logAct('balance.over','#'+o.no,'نقل رصيد زيادة '+money(overAmt)+' من «'+oc.name+'» لـ«'+cust.name+'»');
+      }
+      if(oc && balUsed>0){
+        oc.balance=r2(num(oc.balance)+balUsed);
+        oc.balanceLog=oc.balanceLog||[];
+        oc.balanceLog.push({at:nowISO(),amount:balUsed,by:CUR.name,note:'رجوع رصيد — نقل طلب #'+o.no+' لعميل تاني'});
+        cust.balance=r2(num(cust.balance)-balUsed);
+        cust.balanceLog=cust.balanceLog||[];
+        cust.balanceLog.push({at:nowISO(),amount:-balUsed,by:CUR.name,note:'خصم رصيد — نقل طلب #'+o.no});
+        balMoved=balUsed;
+        logAct('balance.use','#'+o.no,'نقل خصم رصيد '+money(balUsed)+' من «'+oc.name+'» لـ«'+cust.name+'»');
+      }
+      logAct('order.customer.change','#'+o.no,'من «'+((oc&&oc.name)||'—')+'» إلى «'+cust.name+'»'+
+        (paidOn>0?(' · دفعات على الطلب '+money(paidOn)):'')+
+        (overMoved?(' · رصيد زيادة اتنقل '+money(overMoved)):'')+
+        (balMoved?(' · خصم رصيد اتنقل '+money(balMoved)):''));
+    }
     o.customerId=cust.id;o.customerName=cust.name;o.customerPhone=cust.phone;o.items=items;
     o.receivedAt=rec;o.dueAt=due;o.notes=notes;o.fulfillment=FORM.fulfillment;o.deliveryFee=fee;
     o.discMode=discMode; o.discVal=discVal;
@@ -2371,7 +2428,8 @@ function servicesListHTML(){
     var used=DB.orders.filter(function(o){return (o.items||[]).some(function(i){return i.serviceId===s.id})}).length;
     return '<div class="ocard"><div class="oc-top"><div class="grow"><div class="oc-name">'+esc(s.name)+
       (s.active===false?' <span class="badge st-delivered">موقوفة</span>':'')+'</div>'+
-      '<div class="oc-meta">الوحدة: '+esc(s.unit||'—')+' · '+plOrders(used)+'</div></div></div>'+
+      '<div class="oc-meta">الوحدة: '+esc(s.unit||'—')+' · '+plOrders(used)+' · '+
+        (num(s.price)>0?('السعر: '+money(num(s.price))):'<span class="badge st-late">محتاجة سعر</span>')+'</div></div></div>'+
       '<div class="oc-actions no-print"><button class="btn xs ghost" type="button" data-act="editService" data-id="'+s.id+'">تعديل</button>'+
       '<button class="btn xs '+(s.active===false?'primary':'ghost')+'" type="button" data-act="toggleService" data-id="'+s.id+'">'+(s.active===false?'تشغيل':'إيقاف')+'</button>'+
       (used?'':'<button class="btn xs danger" type="button" data-act="delService" data-id="'+s.id+'">حذف</button>')+'</div></div>';
@@ -2383,7 +2441,8 @@ VIEWS.services=function(){
   '<div class="card"><div class="card-h"><h3 id="svcTitle">إضافة خدمة جديدة</h3></div>'+
     '<div class="field"><label>اسم الخدمة *</label><input id="svcName" placeholder="مثال: تنظيف كنب"></div>'+
     '<div class="field"><label>الوحدة</label><input id="svcUnit" placeholder="متر / عربية / قطعة / طقم"></div>'+
-    '<div class="tiny muted" style="margin-bottom:10px">مفيش أسعار محفوظة — السعر بيتكتب في كل طلب حسب الشغل.</div>'+
+    '<div class="field"><label>سعر الوحدة الافتراضي (ج.م) *</label><input id="svcPrice" type="number" min="0" step="0.01" inputmode="decimal" placeholder="مثال: 100"></div>'+
+    '<div class="tiny muted" style="margin-bottom:10px">السعر بيمشي لوحده في «طلب جديد». الموظف بيشوفه بس ومش يقدر يعدله — التعديل من هنا للمدير.</div>'+
     '<div class="btn-row"><button class="btn primary" type="button" id="svcSave">إضافة الخدمة</button>'+
     '<button class="btn ghost hidden" type="button" id="svcCancel">إلغاء التعديل</button></div></div>'+
   '<div class="sec-title">الخدمات الحالية</div><div id="svcList">'+servicesListHTML()+'</div>';
@@ -2395,12 +2454,14 @@ AFTER.services=function(){
     var name=($('#svcName').value||'').trim();
     if(!name) return toast('اكتب اسم الخدمة','bad');
     var unit=($('#svcUnit').value||'وحدة').trim();
+    var pr=num(($('#svcPrice')||{}).value);
+    if(!(pr>0)) return toast('اكتب سعر الوحدة — الخدمة من غير سعر مش هتشتغل في الطلبات','bad');
     if(SVC_EDIT){
       var s=DB.services.find(function(x){return x.id===SVC_EDIT});
-      if(s){logAct('service.edit',name,'الاسم القديم: '+s.name);s.name=name;s.unit=unit}
+      if(s){logAct('service.edit',name,'الاسم القديم: '+s.name+' · السعر: '+money(pr));s.name=name;s.unit=unit;s.price=r2(pr)}
       SVC_EDIT=null;toast('تم تعديل الخدمة','ok');
     }else{
-      DB.services.push({id:uid('s'),name:name,unit:unit,active:true});logAct('service.add',name,'خدمة جديدة');
+      DB.services.push({id:uid('s'),name:name,unit:unit,active:true,price:r2(pr)});logAct('service.add',name,'خدمة جديدة · السعر: '+money(pr));
       toast('تمت إضافة الخدمة','ok');
     }
     persist();render();
@@ -2515,18 +2576,32 @@ function reportHTML(){
   var r=periodStats(RPT.from,RPT.to);
   var bySvc={},byDay={};
   r.orders.forEach(function(o){
+    var fee0=num(o.deliveryFee);
+    var pre=r2((o.items||[]).reduce(function(s2,i){return s2+r2(num(i.qty)*num(i.price))},0)+fee0);
+    var tot=r2(orderTotal(o));
+    var f=(pre>0.001)?(tot/pre):1;   /* الخصم بيتوزع على البنود بنفس النسبة عشان العمود يجمع */
     (o.items||[]).forEach(function(i){
       var k=i.serviceName||'—';
       bySvc[k]=bySvc[k]||{n:0,qty:0,total:0};
-      bySvc[k].n++; bySvc[k].qty=r2(bySvc[k].qty+num(i.qty)); bySvc[k].total=r2(bySvc[k].total+r2(num(i.qty)*num(i.price)));
+      bySvc[k].n++; bySvc[k].qty=r2(bySvc[k].qty+num(i.qty));
+      bySvc[k].total=r2(bySvc[k].total+r2(r2(num(i.qty)*num(i.price))*f));
     });
-    var fee=num(o.deliveryFee);
-    if(fee>0){ var dk='🚚 توصيل للبيت';
+    if(fee0>0){ var dk='🚚 توصيل للبيت';
       bySvc[dk]=bySvc[dk]||{n:0,qty:0,total:0};
-      bySvc[dk].n++; bySvc[dk].total=r2(bySvc[dk].total+fee); }
+      bySvc[dk].n++; bySvc[dk].total=r2(bySvc[dk].total+r2(fee0*f)); }
     var d=o.receivedAt; byDay[d]=byDay[d]||{n:0,total:0};
-    byDay[d].n++; byDay[d].total=r2(byDay[d].total+orderTotal(o));
+    byDay[d].n++; byDay[d].total=r2(byDay[d].total+tot);
   });
+  /* تسوية فرق التقريب عشان مجموع البنود = إجمالي الخدمات بالقرش */
+  (function(){
+    var keys=Object.keys(bySvc); if(!keys.length) return;
+    var sum=r2(keys.reduce(function(a,k){return a+num(bySvc[k].total)},0));
+    var diff=r2(num(r.total)-sum);
+    if(Math.abs(diff)>=0.01){
+      keys.sort(function(a,b){return bySvc[b].total-bySvc[a].total});
+      bySvc[keys[0]].total=r2(num(bySvc[keys[0]].total)+diff);
+    }
+  })();
   var byUnit={};
   r.orders.forEach(function(o){(o.items||[]).forEach(function(i){
     var u=String(i.unit||'وحدة'); byUnit[u]=r2((byUnit[u]||0)+num(i.qty))})});
@@ -2571,6 +2646,7 @@ function reportHTML(){
     '<div class="tiny muted" style="margin-top:6px">المستحق على العملاء حاليًا (كل الطلبات): '+money(r.dueAll)+' — مش إيراد، بيتحسب وقت التحصيل.</div></div>'+
     '<div class="report-grid">'+
     '<div class="card"><div class="card-h"><h3>حسب الخدمة (قيمة الطلبات)</h3><span class="pill">'+money(r.total)+'</span></div>'+
+      (r.disc>0?'<div class="tiny muted" style="margin-bottom:4px">الخصومات ('+money(r.disc)+') متوزعة على البنود بنسبتها — المجموع تحت بيساوي '+money(r.total)+'</div>':'')+
       (svcRows||'<div class="tiny muted">مفيش بيانات</div>')+
       '<div class="stat-line" style="border-top:2px solid var(--line);margin-top:4px;padding-top:9px"><span><b>إجمالي الخدمات</b></span><b>'+money(r.total)+'</b></div></div>'+
     '<div class="card"><div class="card-h"><h3>حسب اليوم (قيمة الطلبات)</h3><span class="pill">'+money(r.total)+'</span></div>'+
@@ -2944,7 +3020,10 @@ var LOGLBL={'login':'دخول','order.add':'طلب جديد','order.edit':'تع�
 'purchase.delete':'حذف مشترى/مصروف','user.add':'موظف جديد','user.edit':'تعديل موظف','user.delete':'حذف موظف',
 'garage.add':'عربية جديدة','garage.edit':'تعديل عربية','garage.pay':'دفعة جراج','garage.delete':'حذف عربية','garage.out':'خروج عربية','garage.prices':'أسعار الجراج','user.toggle':'تشغيل/إيقاف موظف','settings.edit':'بيانات المحل','balance.add':'إضافة رصيد',
 'balance.use':'خصم من الرصيد','data.clear':'مسح البيانات','data.restore':'استعادة نسخة',
-'backup.download':'نسخة احتياطية','report.csv':'تنزيل تقرير','salary.edit':'تعديل راتب','payroll.add':'مرتب مدفوع','payroll.delete':'حذف مرتب','attendance.add':'حضور/غياب','attendance.delete':'حذف حضور','customers.export':'تصدير عملاء'};
+'backup.download':'نسخة احتياطية','report.csv':'تنزيل تقرير','salary.edit':'تعديل راتب','payroll.add':'مرتب مدفوع','payroll.delete':'حذف مرتب','attendance.add':'حضور/غياب','attendance.delete':'حذف حضور','customers.export':'تصدير عملاء',
+'order.discount':'خصم على طلب','order.discount.approve':'اعتماد خصم','balance.over':'دفعة زيادة لرصيد',
+'balance.over.back':'تسوية دفعة زيادة','balance.back':'رجوع رصيد','balance.over.tocharge':'تحويل زيادة لشحن رصيد',
+'order.customer.change':'تغيير عميل طلب','payment.over':'دفعة زيادة'};
 function logColor(a){
   if(/delete|clear/.test(a)) return 'st-late';
   if(/add|login/.test(a)) return 'st-ready';
@@ -3403,9 +3482,18 @@ var ACT={
     };
     if(v>rem+0.001){
       var ex=r2(v-rem);
+      if(!isMgr()){
+        return needMgrPass({title:'دفعة أكبر من المتبقي',ok:'اعتماد',
+          body:'المتبقي على الطلب '+money(rem)+' والمبلغ '+money(v)+'. الزيادة '+money(ex)+' هتتحول رصيد للعميل '+o.customerName+' — محتاجة كلمة سر صاحب المحل.'})
+          .then(function(okp){
+            if(!okp) return;
+            logAct('payment.over','#'+o.no,'دفعة '+money(v)+' أكبر من المتبقي '+money(rem)+' — الزيادة '+money(ex)+' اتحولت رصيد للعميل '+o.customerName+' (اعتماد المدير)');
+            doPay();
+          });
+      }
       return askConfirm({icon:'💵',title:'المبلغ أكبر من المتبقي',ok:'أيوه سجّل',
         body:'المتبقي على الطلب '+money(rem)+' والمبلغ '+money(v)+'. الزيادة '+money(ex)+' هتتحول رصيد للعميل يقدر يستخدمه في طلبات جاية، ومش هتتحسب إيراد.'})
-        .then(function(yes){ if(yes) doPay() });
+        .then(function(yes){ if(yes){ logAct('payment.over','#'+o.no,'دفعة '+money(v)+' أكبر من المتبقي '+money(rem)+' — الزيادة '+money(ex)+' اتحولت رصيد للعميل '+o.customerName); doPay(); } });
     }
     doPay();
   },
@@ -3425,6 +3513,7 @@ var ACT={
           bc.balance=r2(num(bc.balance)+num(pay.amount));
           bc.balanceLog=bc.balanceLog||[];
           bc.balanceLog.push({at:nowISO(),amount:r2(num(pay.amount)),by:CUR.name,note:'رجوع رصيد — إلغاء دفعة طلب #'+o.no,reversal:true});
+          logAct('balance.back',bc.name,'رجوع '+money(pay.amount)+' للرصيد — إلغاء دفعة طلب #'+o.no);
         }
       }
       syncOver(o);
@@ -3447,10 +3536,12 @@ var ACT={
       body:'هيتحذف الطلب نهائيًا ومعاه كل الدفعات المسجلة عليه. الخطوة دي مش بترجع.'})
     .then(function(yes){
       if(!yes) return;
-      var rc=findCustomer(o.customerId), back=0;
+      var rc=findCustomer(o.customerId), back=0, conv=0;
       if(rc){ (rc.balanceLog||[]).forEach(function(b){
-        if(b.overOrder===o.id){ b.over=false; b.overOrder=''; b.note='رصيد من دفعة زيادة — طلب #'+o.no+' (الطلب اتحذف)' }
-      }) }
+        if(b.overOrder===o.id){ b.over=false; b.overOrder=''; b.note='رصيد شحن — كان دفعة زيادة في طلب #'+o.no+' (الطلب اتحذف)'; conv=r2(conv+num(b.amount)) }
+      })
+        if(conv>0) logAct('balance.over.tocharge',rc.name,'تحويل '+money(conv)+' من «دفعة زيادة» لـ«شحن رصيد» — حذف طلب #'+o.no);
+      }
       (o.payments||[]).forEach(function(p){ if(!payIsCash(p)) back=r2(back+num(p.amount)) });
       if(rc&&back>0){
         rc.balance=r2(num(rc.balance)+back);
@@ -3483,6 +3574,7 @@ var ACT={
     var s=DB.services.find(function(x){return x.id===id}); if(!s) return;
     SVC_EDIT=id; render();
     $('#svcName').value=s.name; $('#svcUnit').value=s.unit||'';
+    if($('#svcPrice')) $('#svcPrice').value=(s.price!=null?num(s.price):'');
     $('#svcTitle').textContent='تعديل: '+s.name; $('#svcSave').textContent='حفظ التعديل';
     $('#svcCancel').classList.remove('hidden'); window.scrollTo(0,0);
   },
@@ -4060,7 +4152,7 @@ function fbPersist() {
   var st = DB.settings || {};
   ops.push({ kind: 'set', path: 'shops/' + FB_SHOP + '/public/shop', merge: true, data: {
     shopName: st.shopName || 'مغسلة أنوش', shopPhone: st.shopPhone || '', shopAddress: st.shopAddress || '',
-    footer: st.footer || '', discLimitPct: num(st.discLimitPct) || 10, version: num(DB.version) || 6
+    footer: st.footer || '', discLimitPct: Math.max(0,num(st.discLimitPct)||0), version: num(DB.version) || 6
   } });
   if (CUR && CUR.role === 'manager') {
     ops.push({ kind: 'set', path: 'shops/' + FB_SHOP + '/settings/shop', merge: true, data: {
