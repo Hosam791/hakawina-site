@@ -733,7 +733,7 @@ function freshDB(){return{version:4,counter:1000,users:[
   {id:'u1',name:'يوسف',username:'admin',pass:hashPass('1234'),role:'manager',active:true,salary:0},
   {id:'u2',name:'محمد',username:'mohamed',pass:hashPass('1234'),role:'employee',active:true,salary:3500}],
   services:[
-  {id:'s1',name:'غسيل سجاد',unit:'متر',active:true,price:100},
+  {id:'s1',name:'غسيل سجاد',unit:'متر',active:true,price:16},
   {id:'s2',name:'غسيل عربيات',unit:'عربية',active:true,price:60},
   {id:'s3',name:'غسيل موتوسيكلات',unit:'موتوسيكل',active:true,price:40},
   {id:'s4',name:'غسيل بطاطين',unit:'قطعة',active:true,price:50}],
@@ -1237,7 +1237,7 @@ function loadDB(){try{var raw=localStorage.getItem(KEY);DB=raw?JSON.parse(raw):n
   if(!DB.payroll) DB.payroll=[];
   if(!DB.advances) DB.advances=[];
   DB.users.forEach(function(u){if(u.salary==null) u.salary=0});
-  var SVCDEF={'غسيل سجاد':100,'غسيل عربيات':60,'غسيل موتوسيكلات':40,'غسيل بطاطين':50};
+  var SVCDEF={'غسيل سجاد':16,'غسيل عربيات':60,'غسيل موتوسيكلات':40,'غسيل بطاطين':50};
   (DB.services||[]).forEach(function(sv){ if(sv.price==null) sv.price=(SVCDEF[String(sv.name||'').trim()]!=null?SVCDEF[String(sv.name||'').trim()]:null) });
   DB.customers.forEach(function(c){if(c.balance==null) c.balance=0;if(!c.balanceLog) c.balanceLog=[]});
   DB.orders.forEach(function(o){if(!o.fulfillment) o.fulfillment='pickup';if(o.deliveryFee==null) o.deliveryFee=0});
@@ -1264,7 +1264,7 @@ function restoreSession(){var id=null;try{id=sessionStorage.getItem(SKEY)}catch(
 function logout(){if(fbOn()) fbSignOut();CUR=null;try{sessionStorage.removeItem(SKEY)}catch(e){}location.hash='';render()}
 
 /* ---------- domain ---------- */
-var APP_VER='2026.12.22-16';
+var APP_VER='2026.12.22-17';
 var ST={received:{l:'مستلم',c:'st-received'},washing:{l:'تحت الغسيل',c:'st-washing'},
 ironing:{l:'عصر وتنشيف',c:'st-ironing'},ready:{l:'جاهز',c:'st-ready'},delivered:{l:'اتسلّم',c:'st-delivered'}};
 var ST_ORDER=['received','washing','ironing','ready','delivered'];
